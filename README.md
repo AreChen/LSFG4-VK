@@ -4,7 +4,9 @@
 
 [简体中文](README.zh-CN.md) · [Integration](docs/integration.md) · [Validation](docs/testing.md) · [Third-party notices](NOTICE.md)
 
-![Run Lab, frame 34. The reference, the Android 3.1 guard and the 4.0 runtime on an identical input pair](docs/runlab.webp)
+[![Run Lab, frame 34. The reference, the Android 3.1 guard and the 4.0 runtime on an identical input pair](docs/runlab.webp)](https://raw.githubusercontent.com/AreChen/XStreaming/e236dc357c818bbee250ed02d86eebfad118098d/pr363/xstreaming-363.mp4)
+
+**[Download the 60-second comparison](https://raw.githubusercontent.com/AreChen/XStreaming/e236dc357c818bbee250ed02d86eebfad118098d/pr363/xstreaming-363.mp4)** · 1080p60 · 42 MB · [Chapter guide and measurements](https://github.com/AreChen/XStreaming/blob/e236dc357c818bbee250ed02d86eebfad118098d/pr363/README.md)
 
 *Our Run Lab test scene. Look at the cap and road markings behind the runner. This is one deliberately difficult frame. See [the full test conditions](docs/testing.md) for the averages and cases that got worse.*
 

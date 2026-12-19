@@ -4,7 +4,9 @@
 
 [English](README.md) · [接入说明](docs/integration.md) · [测试方法与结果](docs/testing.md) · [第三方许可](NOTICE.md)
 
-![自制跑步测试场景第 34 帧，从左到右依次为参考真帧、安卓 3.1 保护版和安卓 4.0](docs/runlab.webp)
+[![自制跑步测试场景第 34 帧，从左到右依次为参考真帧、安卓 3.1 保护版和安卓 4.0](docs/runlab.webp)](https://raw.githubusercontent.com/AreChen/XStreaming/e236dc357c818bbee250ed02d86eebfad118098d/pr363/xstreaming-363.mp4)
+
+**[下载 60 秒对比影片](https://raw.githubusercontent.com/AreChen/XStreaming/e236dc357c818bbee250ed02d86eebfad118098d/pr363/xstreaming-363.mp4)** · 1080p60 · 约 42 MB · [时间轴与实测数据](https://github.com/AreChen/XStreaming/blob/e236dc357c818bbee250ed02d86eebfad118098d/pr363/README.md)
 
 上图选自我们制作的 Run Lab 测试场景。相同的两帧输入，观察帽子和身后车道线。这个特例便于观察差异，平均结果与仍有退步的场景见[测试说明](docs/testing.md)。
 
