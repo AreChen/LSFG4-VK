@@ -1,0 +1,36 @@
+# LSFG4-VK
+
+独立开发的 LSFG 4.0 Vulkan 运行库。宿主传入 RGBA8 图像，在自己的 Vulkan 命令缓冲中记录 2×、3× 或 4× 插帧任务。解码、输入帧率识别、送显节奏和窗口管理由宿主负责。
+
+[English](README.md) · [接入说明](docs/integration.md) · [测试方法与结果](docs/testing.md) · [第三方许可](NOTICE.md)
+
+![自制跑步测试场景第 34 帧，从左到右依次为参考真帧、安卓 3.1 保护版和安卓 4.0](docs/runlab.webp)
+
+上图选自我们制作的 Run Lab 测试场景。相同的两帧输入，观察帽子和身后车道线。这个特例便于观察差异，平均结果与仍有退步的场景见[测试说明](docs/testing.md)。
+
+## 支持范围
+
+- 运行库负责多尺度计算图、资源绑定、历史特征管理和双组输出。每对输入只做一轮运动估计，不同时间点复用结果。
+- 模型与计算程序来自使用者自己购买的 Lossless Scaling。仅适配 Steam 构建 27515791 的 Lossless.dll，按文件内容校验。库只读取数据并在内存中转换，仓库不提供模型文件或提取出的着色器。
+- 已在 Adreno 840 平板与 Windows RTX 3080 Ti 上回放验证。要求 Vulkan 1.2 以及相应的存储图像、内存模型等能力，详见[接入说明](docs/integration.md)。
+- Android 4.0 客户端仍为技术预览。[XStreaming #363](https://github.com/Geocld/XStreaming/pull/363) 当前保留 3.1 实现。此仓库提供 C++ 库和命令行示例。
+
+## 快速验证
+
+需要 CMake 3.22 及以上、C++20、Vulkan SDK。Android ARM64 构建示例见[英文文档](README.md#build)。编译和普通测试不依赖 DLL。
+
+~~~sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+~~~
+
+有对应版本的正版文件后，可用以下命令生成测试图、插入三张中间帧并检查运动位置。Windows 多配置构建请使用 build/Release/ff4-replay.exe。输出只包含中间帧，路径必须尚未被占用。
+
+~~~sh
+python tests/motion.py make source.rgba
+build/ff4-replay "/path/to/Lossless.dll" source.rgba mid.rgba 512 320 4 100
+python tests/motion.py check mid.rgba 4
+~~~
+
+自主开发的运行库采用 [GPL-3.0-only](LICENSE)。第三方组件保留原许可，详见[来源和许可说明](NOTICE.md)。此项目与 Lossless Scaling 官方无隶属关系。
