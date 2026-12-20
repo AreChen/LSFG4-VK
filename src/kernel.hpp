@@ -12,13 +12,13 @@ struct Shader {
     std::vector<uint32_t> spirv;
     std::vector<uint32_t> bindings;
     uint32_t x = 0, y = 0, z = 0;
-    void compile(const uint8_t* data, size_t length) {
+    void compile(const uint8_t* data, size_t length, bool compat11) {
         dxvk::DxbcReader reader(reinterpret_cast<const char*>(data), length);
         dxvk::DxbcModule shader(reader);
         dxvk::DxbcModuleInfo info{};
-        info.targetSpirv15 = true;
+        info.spirvMinor = compat11 ? 4 : 5;
         auto result = shader.compile(info, "CS");
-        if (shader.icbInfo().size || result.dwords() < 5 || result.data()[1] > 0x10500)
+        if (shader.icbInfo().size || result.dwords() < 5 || result.data()[1] != (compat11 ? 0x10400u : 0x10500u))
             throw std::runtime_error("Unexpected DXBC conversion");
         spirv.assign(result.data(), result.data() + result.dwords());
         for (size_t i = 5; i < spirv.size();) {
@@ -98,14 +98,14 @@ struct Module {
         }
         require(base != 0);
     }
-    Shader get(int resource) const {
+    Shader get(int resource, bool compat11) const {
         auto entry = find(find(find(base, 10, true), resource, true), 1033, false);
         auto ptr = u32(entry), len = u32(entry + 4);
         require(ptr >= rva && len >= 32 && len <= 1024 * 1024);
         size_t offset = base + (ptr - rva);
         require(offset <= file.size() - len && u32(offset) == 0x43425844 && u32(offset + 24) == len);
         Shader shader;
-        shader.compile(file.data() + offset, len);
+        shader.compile(file.data() + offset, len, compat11);
         return shader;
     }
 };

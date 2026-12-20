@@ -9,6 +9,10 @@ namespace ff4 {
 struct Device {
     VkPhysicalDevice physical;
     VkDevice device;
+    // Optional. Android may submit a private, synchronous startup probe.
+    // The caller must hold exclusive queue access during construction.
+    VkQueue probeQueue = VK_NULL_HANDLE;
+    uint32_t probeFamily = 0;
 };
 struct Config {
     VkExtent2D extent;
@@ -24,6 +28,12 @@ struct Images {
 };
 enum class Step { seed, advance, interpolate };
 
+// Enable all three on Vulkan 1.1 only. Vulkan 1.2 promotes them to core.
+inline constexpr const char* extensions11[] = {
+    VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME,
+    VK_KHR_SPIRV_1_4_EXTENSION_NAME,
+    VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME,
+};
 // Capability check for device selection. Enable the documented features at device creation.
 bool supports(VkPhysicalDevice physical);
 bool accepts(const std::vector<uint8_t>& file);
@@ -42,6 +52,7 @@ class Session {
     };
     Range record(VkCommandBuffer cmd, uint32_t bank, Step step, bool alternate = false) const;
     VkDeviceSize allocatedBytes() const;
+    bool usesTiledPyramid() const;
 
   private:
     struct State;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <ff4/session.hpp>
 #include "graph.hpp"
+#include "pyramid_probe.hpp"
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
@@ -19,6 +20,18 @@ template <class F> void rejects(F f) {
 }
 } // namespace
 int main() {
+    VkPhysicalDeviceLimits caps{};
+    caps.maxComputeWorkGroupSize[0] = caps.maxComputeWorkGroupSize[1] = 256;
+    caps.maxComputeSharedMemorySize = 4096;
+    caps.maxComputeWorkGroupInvocations = 512;
+    require(fg4::fitsPyramid(caps, 16) && !fg4::fitsPyramid(caps, 32));
+    caps.maxComputeWorkGroupInvocations = 1024;
+    require(fg4::fitsPyramid(caps, 32));
+    caps.maxComputeSharedMemorySize = 2048;
+    require(!fg4::fitsPyramid(caps, 16));
+    require(fg4::preferTiled(100, 70));
+    require(!fg4::preferTiled(100, 85) && !fg4::preferTiled(50, 100));
+    require(!fg4::preferTiled(100, 0) && !fg4::preferTiled(0, 10));
     require(!ff4::accepts({}));
     require(!ff4::accepts(std::vector<uint8_t>(6267904)));
     require(!ff4::supports(VK_NULL_HANDLE));

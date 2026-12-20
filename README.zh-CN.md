@@ -14,8 +14,8 @@
 
 - 运行库负责多尺度计算图、资源绑定、历史特征管理和双组输出。每对输入只做一轮运动估计，不同时间点复用结果。
 - 模型与计算程序来自使用者自己购买的 Lossless Scaling。仅适配 Steam 构建 27515791 的 Lossless.dll，按文件内容校验。库只读取数据并在内存中转换，仓库不提供模型文件或提取出的着色器。
-- 已在 Adreno 840 平板与 Windows RTX 3080 Ti 上回放验证。要求 Vulkan 1.2 以及相应的存储图像、内存模型等能力，详见[接入说明](docs/integration.md)。
-- Android 4.0 客户端仍为技术预览。[XStreaming #363](https://github.com/Geocld/XStreaming/pull/363) 当前保留 3.1 实现。此仓库提供 C++ 库和命令行示例。
+- 已在 Adreno 840 平板与 Windows RTX 3080 Ti 上回放验证。支持 Vulkan 1.2+ 和具备所需扩展的 Vulkan 1.1 设备，详见[接入说明](docs/integration.md)。
+- Android 4.0 客户端仍为技术预览。[XStreaming #363](https://github.com/Geocld/XStreaming/pull/363) 跟踪客户端接入进度。此仓库提供 C++ 库和命令行示例。
 
 ## 快速验证
 

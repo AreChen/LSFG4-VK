@@ -55,8 +55,8 @@ namespace dxvk {
     DxbcOptions   options;
     DxbcTessInfo* tess;
     DxbcXfbInfo*  xfb;
-    // Allow the Android LSFG 4 path to target Vulkan 1.2.
-    bool          targetSpirv15 = false;
+    // LSFG4 targets SPIR-V 1.4 on Vulkan 1.1 + KHR, 1.5 on Vulkan 1.2.
+    uint32_t      spirvMinor = 6;
   };
 
 }

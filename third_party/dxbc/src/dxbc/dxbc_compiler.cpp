@@ -16,7 +16,7 @@ namespace dxvk {
     const DxbcAnalysisInfo&   analysis)
   : m_moduleInfo (moduleInfo),
     m_programInfo(programInfo),
-    m_module     (spvVersion(1, moduleInfo.targetSpirv15 ? 5 : 6)),
+    m_module     (spvVersion(1, moduleInfo.spirvMinor)),
     m_isgn       (isgn),
     m_osgn       (osgn),
     m_psgn       (psgn),
@@ -30,6 +30,9 @@ namespace dxvk {
       spv::SourceLanguageUnknown, 0,
       m_module.addDebugString(fileName.c_str()),
       nullptr);
+
+    if (moduleInfo.spirvMinor < 5)
+      m_module.enableExtension("SPV_KHR_vulkan_memory_model");
 
     // Set the memory model. This is the same for all shaders.
     m_module.enableCapability(

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <ff4/session.hpp>
 #include "vk4.hpp"
+#include <cstring>
 
 namespace ff4 {
 bool supports(VkPhysicalDevice p) {
@@ -8,12 +9,25 @@ bool supports(VkPhysicalDevice p) {
         return false;
     VkPhysicalDeviceProperties props{};
     vkGetPhysicalDeviceProperties(p, &props);
-    if (props.apiVersion < VK_API_VERSION_1_2)
+    if (props.apiVersion < VK_API_VERSION_1_1)
         return false;
-    VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &v12};
+    if (props.apiVersion < VK_API_VERSION_1_2) {
+        uint32_t count = 0;
+        if (vkEnumerateDeviceExtensionProperties(p, nullptr, &count, nullptr) != VK_SUCCESS)
+            return false;
+        std::vector<VkExtensionProperties> available(count);
+        if (vkEnumerateDeviceExtensionProperties(p, nullptr, &count, available.data()) != VK_SUCCESS)
+            return false;
+        for (const char* name : extensions11)
+            if (std::none_of(available.begin(), available.end(), [&](const auto& ext) {
+                    return std::strcmp(ext.extensionName, name) == 0;
+                }))
+                return false;
+    }
+    VkPhysicalDeviceVulkanMemoryModelFeatures memory{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &memory};
     vkGetPhysicalDeviceFeatures2(p, &query);
-    return v12.vulkanMemoryModel && query.features.robustBufferAccess &&
+    return memory.vulkanMemoryModel && query.features.robustBufferAccess &&
            query.features.shaderStorageImageExtendedFormats &&
            query.features.shaderStorageImageWriteWithoutFormat;
 }
@@ -43,10 +57,11 @@ Session::Session(Device d, Config c, const Images& images, const std::vector<uin
             throw std::invalid_argument("Missing or aliased output");
     }
     if (!supports(d.physical))
-        throw std::runtime_error("Required Vulkan 1.2 features unavailable");
+        throw std::runtime_error("Required LSFG 4.0 Vulkan features unavailable");
     state = std::make_unique<State>(d, c, images, file);
 }
 Session::~Session() = default;
+bool Session::usesTiledPyramid() const { return state->engine.tiled; }
 VkDeviceSize Session::allocatedBytes() const { return state->engine.allocated; }
 Session::Range Session::record(VkCommandBuffer cmd, uint32_t bank, Step step, bool alt) const {
     if (!cmd || bank > 1 || (alt && !state->alternate))

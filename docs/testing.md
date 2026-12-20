@@ -35,3 +35,20 @@ On the 1440p crops the Android 4.0 output differed from the Windows Lossless Sca
 On two 1440p Xbox clips we held out every other picture, predicting 30 frames from a 15 FPS input. With 85% flow, average luma error in the 24–48 px outer band improved from 2.650 to 2.243. In the 0–8 px outer band it increased from 5.528 to 5.785. These results depend on the estimated silhouette and the larger motion of the held-out test.
 
 The separate XStreaming Android preview on a 165 Hz Adreno 840 tablet averaged 59.77, 89.84 and 119.77 video-layer presentations per second in approximately eight-second 1440p Xbox runs with 30 FPS detected, 85% flow and FSR enabled. These are SurfaceFlinger presentation rates. They do not establish the number of unique visible pictures, long-term performance, power draw or input latency.
+
+## Android pyramid performance
+
+An Android host can supply a compute queue at construction for an optional, synchronous first-pass probe. It compares a 32 × 32 workgroup with our 16 × 16 RGBA8 mip builder on cleared internal history images. It uses up to 8 × 6 workgroups, one warm-up each and three timed samples per path. The tiled path must reduce the median GPU time by more than 15%. If usable timestamps are unavailable, the original path stays selected when supported. If the device only supports the smaller group, that is the only candidate. Other LSFG device requirements still apply.
+
+Run Lab used 61 procedurally rendered 1280 × 720 inputs at 30 Hz, 60 separately rendered reference midpoints and 2× interpolation. GPU time sums timestamps from preparation through synthesis. It excludes host staging, decode, presentation and scheduling. At 75% we ran original, tiled, tiled, original and pooled 120 pairs per path per device. Outputs repeated byte-for-byte and automatic selection reproduced the faster output on each device. Other scales used one run per path.
+
+| GPU | Flow | Original median | Tiled median | Faster |
+| --- | ---: | ---: | ---: | --- |
+| Adreno 650 | 75% | 109.87 ms | 74.92 ms | Tiled |
+| Adreno 840 | 75% | 7.03 ms | 8.10 ms | Original |
+| Adreno 840 | 85% | 7.91 ms | 9.15 ms | Original |
+| Adreno 840 | 100% | 9.35 ms | 10.45 ms | Original |
+
+Both devices reported a 1024-invocation limit, 32 KiB shared memory and 48 valid timestamp bits. At 75% the first pass fell from 43.26 to 7.95 ms on Adreno 650, but rose from 0.25 to 1.32 ms on Adreno 840. A separate short test on the tablet compared 1.1 plus extensions against the normal 1.2 path and produced identical outputs at 6.25 and 6.24 ms respectively at 70% flow. No Adreno 7xx device has been measured here.
+
+At 75% on Adreno 650, the mean absolute RGB difference between paths was 0.0360 on the 0–255 scale. 99.95% of channel values changed by at most one, with a maximum of 22. Mean frame PSNR against ground truth was 28.1963 dB before and 28.1964 dB after. In the band 4–24 pixels outside the geometry mask, mean absolute RGB error was 9.1629 before and 9.1624 after. Rounding can change individual pixels and interpolation artifacts remain possible.

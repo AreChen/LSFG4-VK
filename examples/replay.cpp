@@ -72,7 +72,9 @@ struct Gpu {
 
     void open() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.apiVersion = VK_API_VERSION_1_2;
+        uint32_t loader = 0;
+        check(vkEnumerateInstanceVersion(&loader), "Vulkan loader");
+        app.apiVersion = std::min(loader, uint32_t(VK_API_VERSION_1_2));
         app.pApplicationName = "LSFG4 replay";
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ci.pApplicationInfo = &app;
@@ -98,12 +100,16 @@ struct Gpu {
                 queueInfo.pQueuePriorities = &priority;
                 queueInfo.queueFamilyIndex = i;
                 queueInfo.queueCount = 1;
-                VkPhysicalDeviceVulkan12Features v12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-                v12.vulkanMemoryModel = VK_TRUE;
+                VkPhysicalDeviceVulkanMemoryModelFeatures memory{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+                memory.vulkanMemoryModel = VK_TRUE;
                 VkPhysicalDeviceFeatures f{};
                 f.robustBufferAccess = f.shaderStorageImageExtendedFormats =
                     f.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-                VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &v12};
+                VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &memory};
+                if (props.apiVersion < VK_API_VERSION_1_2) {
+                    dc.enabledExtensionCount = std::size(ff4::extensions11);
+                    dc.ppEnabledExtensionNames = ff4::extensions11;
+                }
                 dc.pEnabledFeatures = &f;
                 dc.queueCreateInfoCount = 1;
                 dc.pQueueCreateInfos = &queueInfo;
@@ -113,11 +119,17 @@ struct Gpu {
                 device = {p, d};
                 family = i;
                 vkGetDeviceQueue(d, i, 0, &queue);
-                std::cerr << "GPU: " << props.deviceName << "\n";
+                device.probeQueue = queue;
+                device.probeFamily = family;
+                const auto& l = props.limits;
+                std::cerr << "Compute lanes=" << l.maxComputeWorkGroupInvocations
+                          << " size=" << l.maxComputeWorkGroupSize[0] << "x" << l.maxComputeWorkGroupSize[1]
+                          << " shared=" << l.maxComputeSharedMemorySize << " timestampBits=" << qs[i].timestampValidBits << "\n";
+                std::cerr << "GPU: " << props.deviceName << " Vulkan " << VK_VERSION_MAJOR(props.apiVersion) << "." << VK_VERSION_MINOR(props.apiVersion) << " SPIR-V 1." << (props.apiVersion < VK_API_VERSION_1_2 ? 4 : 5) << "\n";
                 return;
             }
         }
-        throw std::runtime_error("No supported hardware Vulkan 1.2 compute queue");
+        throw std::runtime_error("No supported hardware Vulkan compute queue");
     }
     void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& dst) {
         VkPhysicalDeviceMemoryProperties mem{};
@@ -250,6 +262,7 @@ int main(int argc, char** argv) try {
     gpu.open();
     auto images = gpu.prepare(config);
     ff4::Session session(gpu.device, config, images, bytes);
+    std::cerr << "Pyramid: " << (session.usesTiledPyramid() ? "tiled" : "original") << "\n";
     std::ofstream out(argv[3], std::ios::binary);
     if (!out)
         throw std::runtime_error("Cannot open output");

@@ -2,6 +2,7 @@
 #pragma once
 #include "graph.hpp"
 #include "kernel.hpp"
+#include "pyramid_probe.hpp"
 #include <ff4/session.hpp>
 #include <cstring>
 #include <utility>
@@ -70,6 +71,8 @@ class Executor {
     // The AHB slot may change independently of history parity on a cadence reset.
     std::array<Draw, 2> otherInput{};
     std::array<std::array<Draw, 6>, 2> generate;
+    bool tiled = false;
+    double originalUs = 0, tiledUs = 0;
     int zero{}, discard[4]{};
     unsigned maxFactor = 0;
     VkPhysicalDeviceMemoryProperties heaps{};
@@ -172,7 +175,27 @@ class Executor {
         auto& k = shaders.at(id - 401);
         if (k.pipeline)
             return;
-        auto shader = mod.get(id);
+        Shader shader;
+#ifdef FF4_ANDROID_PYRAMID
+        if (id == 401 && !fitsPyramid(props.limits, 32) && fitsPyramid(props.limits, 16)) {
+            tiled = true;
+            shader.spirv.assign(std::begin(pyramidCode), std::end(pyramidCode));
+            shader.bindings = {0, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23};
+            shader.x = shader.y = 16;
+            shader.z = 1;
+        } else
+#endif
+        {
+            shader = mod.get(id, props.apiVersion < VK_API_VERSION_1_2);
+        }
+#ifdef FF4_ANDROID_PYRAMID
+        // Both implementations can use a common descriptor set layout.
+        if (id == 401 && gpu.probeQueue) {
+            for (uint32_t slot : {0u, 2u, 3u, 16u, 17u, 18u, 19u, 20u, 21u, 22u, 23u})
+                if (std::find(shader.bindings.begin(), shader.bindings.end(), slot) == shader.bindings.end())
+                    shader.bindings.push_back(slot);
+        }
+#endif
         auto& limits = props.limits;
         if (shader.x * shader.y * shader.z > limits.maxComputeWorkGroupInvocations ||
             shader.x > limits.maxComputeWorkGroupSize[0] || shader.y > limits.maxComputeWorkGroupSize[1])
@@ -196,21 +219,25 @@ class Executor {
         li.setLayoutCount = 1;
         li.pSetLayouts = &k.descriptors;
         check(vkCreatePipelineLayout(dev, &li, nullptr, &k.layout), "pipeline layout");
+        auto result = pipeline(k.layout, shader.spirv.data(), shader.spirv.size() * 4, k.pipeline);
+        if (result != VK_SUCCESS)
+            throw std::runtime_error("Kernel " + std::to_string(id) + " failed " + std::to_string(int(result)));
+    }
+    VkResult pipeline(VkPipelineLayout layout, const uint32_t* code, size_t bytes, VkPipeline& out) {
         VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        si.codeSize = shader.spirv.size() * 4;
-        si.pCode = shader.spirv.data();
+        si.codeSize = bytes;
+        si.pCode = code;
         VkShaderModule m{};
-        check(vkCreateShaderModule(dev, &si, nullptr, &m), "shader module");
+        if (auto result = vkCreateShaderModule(dev, &si, nullptr, &m); result != VK_SUCCESS) return result;
         VkComputePipelineCreateInfo pi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         pi.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         pi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         pi.stage.module = m;
         pi.stage.pName = "main";
-        pi.layout = k.layout;
-        auto r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pi, nullptr, &k.pipeline);
+        pi.layout = layout;
+        auto r = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pi, nullptr, &out);
         vkDestroyShaderModule(dev, m, nullptr);
-        if (r != VK_SUCCESS)
-            throw std::runtime_error("Kernel " + std::to_string(id) + " failed " + std::to_string(int(r)));
+        return r;
     }
     void makeParams(uint32_t alpha) {
         stride = std::max<VkDeviceSize>(sizeof(Params), props.limits.minUniformBufferOffsetAlignment);
@@ -308,6 +335,12 @@ class Executor {
         poolInfo.poolSizeCount = 4;
         poolInfo.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(dev, &poolInfo, nullptr, &pool), "descriptor pool");
+#ifdef FF4_ANDROID_PYRAMID
+        if (!tiled && gpu.probeQueue && fitsPyramid(props.limits, 16)) {
+            PyramidProbe probe{dev};
+            tiled = probe.select(*this);
+        }
+#endif
         for (int i = 0; i < 2; i++) {
             graph.build(i);
             for (size_t z = 0; z < graph.synthBegin; z++)
