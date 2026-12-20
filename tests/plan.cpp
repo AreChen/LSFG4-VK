@@ -35,6 +35,10 @@ int main() {
     require(!ff4::accepts({}));
     require(!ff4::accepts(std::vector<uint8_t>(6267904)));
     require(!ff4::supports(VK_NULL_HANDLE));
+    require(!ff4::supportsMixedPrecision(VK_NULL_HANDLE));
+    const ff4::Device defaults{};
+    require(!defaults.mixedWeightDots && !defaults.edgeGuard &&
+            defaults.pyramidMode == ff4::PyramidMode::automatic);
     rejects([] { ff4::Session s({}, {{1280, 720}}, {}, {}); });
     rejects([] { fg4::Plan p({128, 128}, .5f, true); });
     rejects([] { fg4::Plan p({4097, 2160}, 1.f, true); });

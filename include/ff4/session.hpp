@@ -6,13 +6,19 @@
 #include <vector>
 
 namespace ff4 {
+enum class PyramidMode { automatic, original, tiled };
 struct Device {
     VkPhysicalDevice physical;
     VkDevice device;
-    // Optional. Android may submit a private, synchronous startup probe.
+    // Optional. Automatic mode may submit a private, synchronous startup probe.
     // The caller must hold exclusive queue access during construction.
     VkQueue probeQueue = VK_NULL_HANDLE;
     uint32_t probeFamily = 0;
+    PyramidMode pyramidMode = PyramidMode::automatic;
+    // Requires Vulkan 1.2+ and shaderFloat16 enabled on the logical device.
+    bool mixedWeightDots = false;
+    // Requires FF4_BUILD_AUX_SHADERS, as does forced tiled mode.
+    bool edgeGuard = false;
 };
 struct Config {
     VkExtent2D extent;
@@ -36,6 +42,7 @@ inline constexpr const char* extensions11[] = {
 };
 // Capability check for device selection. Enable the documented features at device creation.
 bool supports(VkPhysicalDevice physical);
+bool supportsMixedPrecision(VkPhysicalDevice physical);
 bool accepts(const std::vector<uint8_t>& file);
 class Session {
   public:

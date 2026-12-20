@@ -70,7 +70,7 @@ struct Gpu {
         vkDestroyInstance(instance, nullptr);
     }
 
-    void open() {
+    void open(bool mixed) {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         uint32_t loader = 0;
         check(vkEnumerateInstanceVersion(&loader), "Vulkan loader");
@@ -88,6 +88,8 @@ struct Gpu {
             vkGetPhysicalDeviceProperties(p, &props);
             if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU || !ff4::supports(p))
                 continue;
+            if (mixed && !ff4::supportsMixedPrecision(p))
+                continue;
             uint32_t n = 0;
             vkGetPhysicalDeviceQueueFamilyProperties(p, &n, nullptr);
             std::vector<VkQueueFamilyProperties> qs(n);
@@ -100,8 +102,15 @@ struct Gpu {
                 queueInfo.pQueuePriorities = &priority;
                 queueInfo.queueFamilyIndex = i;
                 queueInfo.queueCount = 1;
-                VkPhysicalDeviceVulkanMemoryModelFeatures memory{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+                VkPhysicalDeviceVulkanMemoryModelFeatures memory{
+                    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
                 memory.vulkanMemoryModel = VK_TRUE;
+                VkPhysicalDeviceShaderFloat16Int8Features precision{
+                    VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
+                if (mixed) {
+                    precision.shaderFloat16 = VK_TRUE;
+                    memory.pNext = &precision;
+                }
                 VkPhysicalDeviceFeatures f{};
                 f.robustBufferAccess = f.shaderStorageImageExtendedFormats =
                     f.shaderStorageImageWriteWithoutFormat = VK_TRUE;
@@ -117,6 +126,7 @@ struct Gpu {
                 if (vkCreateDevice(p, &dc, nullptr, &d) != VK_SUCCESS)
                     continue;
                 device = {p, d};
+                device.mixedWeightDots = mixed;
                 family = i;
                 vkGetDeviceQueue(d, i, 0, &queue);
                 device.probeQueue = queue;
@@ -124,12 +134,16 @@ struct Gpu {
                 const auto& l = props.limits;
                 std::cerr << "Compute lanes=" << l.maxComputeWorkGroupInvocations
                           << " size=" << l.maxComputeWorkGroupSize[0] << "x" << l.maxComputeWorkGroupSize[1]
-                          << " shared=" << l.maxComputeSharedMemorySize << " timestampBits=" << qs[i].timestampValidBits << "\n";
-                std::cerr << "GPU: " << props.deviceName << " Vulkan " << VK_VERSION_MAJOR(props.apiVersion) << "." << VK_VERSION_MINOR(props.apiVersion) << " SPIR-V 1." << (props.apiVersion < VK_API_VERSION_1_2 ? 4 : 5) << "\n";
+                          << " shared=" << l.maxComputeSharedMemorySize
+                          << " timestampBits=" << qs[i].timestampValidBits << "\n";
+                std::cerr << "GPU: " << props.deviceName << " Vulkan " << VK_VERSION_MAJOR(props.apiVersion)
+                          << "." << VK_VERSION_MINOR(props.apiVersion) << " SPIR-V 1."
+                          << (props.apiVersion < VK_API_VERSION_1_2 ? 4 : 5) << "\n";
                 return;
             }
         }
-        throw std::runtime_error("No supported hardware Vulkan compute queue");
+        throw std::runtime_error(mixed ? "No supported GPU with Vulkan 1.2 and shaderFloat16"
+                                       : "No supported hardware Vulkan compute queue");
     }
     void allocate(VkMemoryRequirements req, VkMemoryPropertyFlags flags, VkDeviceMemory& dst) {
         VkPhysicalDeviceMemoryProperties mem{};
@@ -241,14 +255,31 @@ struct Gpu {
 } // namespace
 
 int main(int argc, char** argv) try {
-    if (argc != 8) {
-        std::cerr
-            << "ff4-replay Lossless.dll input.rgba intermediate.rgba width height factor flow-percent\n";
+    if (argc < 8) {
+        std::cerr << "ff4-replay Lossless.dll input.rgba intermediate.rgba width height factor flow-percent"
+                     " [--mixed-fp16] [--guard] [--pyramid=auto|original|tiled]\n";
         return 2;
     }
     ff4::Config config{{number(argv[4], 128, 4096), number(argv[5], 128, 4096)},
                        number(argv[7], 25, 100) / 100.f,
                        number(argv[6], 2, 4)};
+    bool mixed = false, guard = false;
+    auto pyramid = ff4::PyramidMode::automatic;
+    for (int i = 8; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--mixed-fp16")
+            mixed = true;
+        else if (arg == "--guard")
+            guard = true;
+        else if (arg == "--pyramid=original")
+            pyramid = ff4::PyramidMode::original;
+        else if (arg == "--pyramid=tiled")
+            pyramid = ff4::PyramidMode::tiled;
+        else if (arg == "--pyramid=auto")
+            pyramid = ff4::PyramidMode::automatic;
+        else
+            throw std::invalid_argument("Unknown replay option: " + std::string(arg));
+    }
     auto bytes = readModel(argv[1]);
     std::ifstream in(argv[2], std::ios::ate | std::ios::binary);
     const auto len = in.tellg();
@@ -259,9 +290,12 @@ int main(int argc, char** argv) try {
     if (std::ifstream(argv[3], std::ios::binary).good())
         throw std::runtime_error("Choose a new output filename");
     Gpu gpu;
-    gpu.open();
+    gpu.open(mixed);
+    gpu.device.edgeGuard = guard;
+    gpu.device.pyramidMode = pyramid;
     auto images = gpu.prepare(config);
     ff4::Session session(gpu.device, config, images, bytes);
+    std::cerr << "Weight dots: " << (mixed ? "mixed FP16" : "FP32") << " guard=" << guard << "\n";
     std::cerr << "Pyramid: " << (session.usesTiledPyramid() ? "tiled" : "original") << "\n";
     std::ofstream out(argv[3], std::ios::binary);
     if (!out)

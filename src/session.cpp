@@ -19,17 +19,30 @@ bool supports(VkPhysicalDevice p) {
         if (vkEnumerateDeviceExtensionProperties(p, nullptr, &count, available.data()) != VK_SUCCESS)
             return false;
         for (const char* name : extensions11)
-            if (std::none_of(available.begin(), available.end(), [&](const auto& ext) {
-                    return std::strcmp(ext.extensionName, name) == 0;
-                }))
+            if (std::none_of(available.begin(), available.end(),
+                             [&](const auto& ext) { return std::strcmp(ext.extensionName, name) == 0; }))
                 return false;
     }
-    VkPhysicalDeviceVulkanMemoryModelFeatures memory{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
+    VkPhysicalDeviceVulkanMemoryModelFeatures memory{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES};
     VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &memory};
     vkGetPhysicalDeviceFeatures2(p, &query);
     return memory.vulkanMemoryModel && query.features.robustBufferAccess &&
            query.features.shaderStorageImageExtendedFormats &&
            query.features.shaderStorageImageWriteWithoutFormat;
+}
+bool supportsMixedPrecision(VkPhysicalDevice physical) {
+    if (!physical)
+        return false;
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical, &props);
+    if (props.apiVersion < VK_API_VERSION_1_2)
+        return false;
+    VkPhysicalDeviceShaderFloat16Int8Features precision{
+        VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES};
+    VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &precision};
+    vkGetPhysicalDeviceFeatures2(physical, &query);
+    return precision.shaderFloat16;
 }
 bool accepts(const std::vector<uint8_t>& file) { return fg4::Module::matches(file); }
 struct Session::State {
@@ -56,6 +69,12 @@ Session::Session(Device d, Config c, const Images& images, const std::vector<uin
                 images.outputs.begin() + i)
             throw std::invalid_argument("Missing or aliased output");
     }
+#ifndef FF4_AUX_SHADERS
+    if (d.edgeGuard || d.pyramidMode == PyramidMode::tiled)
+        throw std::invalid_argument("Tiled preprocessing and edge guard require FF4_BUILD_AUX_SHADERS");
+#endif
+    if (d.mixedWeightDots && !supportsMixedPrecision(d.physical))
+        throw std::invalid_argument("Mixed precision requires Vulkan 1.2 and shaderFloat16");
     if (!supports(d.physical))
         throw std::runtime_error("Required LSFG 4.0 Vulkan features unavailable");
     state = std::make_unique<State>(d, c, images, file);

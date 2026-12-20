@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
-# The shader below is an independent RGBA8 mip builder. Build it only for
-# Android, using the shader compiler that ships with the NDK.
-function(ff4_android_pyramid target)
+# Compile only the two independent GLSL passes. No model files are used.
+function(ff4_aux_shaders target)
   find_program(FF4_GLSLC glslc HINTS
     "${ANDROID_NDK}/shader-tools/linux-x86_64"
     "${ANDROID_NDK}/shader-tools/darwin-x86_64"
@@ -11,7 +10,12 @@ function(ff4_android_pyramid target)
   add_custom_command(OUTPUT "${inc}"
     COMMAND "${FF4_GLSLC}" --target-env=vulkan1.1 -O -mfmt=c "${comp}" -o "${inc}"
     DEPENDS "${comp}" VERBATIM)
-  target_sources(${target} PRIVATE "${inc}")
+  set(guard "${CMAKE_CURRENT_BINARY_DIR}/ff4_edge.inc")
+  set(edge "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/stable_edge.comp")
+  add_custom_command(OUTPUT "${guard}"
+    COMMAND "${FF4_GLSLC}" --target-env=vulkan1.1 -O -mfmt=c "${edge}" -o "${guard}"
+    DEPENDS "${edge}" VERBATIM)
+  target_sources(${target} PRIVATE "${inc}" "${guard}")
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-  target_compile_definitions(${target} PRIVATE FF4_ANDROID_PYRAMID=1)
+  target_compile_definitions(${target} PRIVATE FF4_AUX_SHADERS=1)
 endfunction()

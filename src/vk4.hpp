@@ -66,19 +66,19 @@ class Executor {
     VkDeviceSize stride{}, allocated = 0;
     std::vector<Texture> images;
     std::vector<VkImageView> external;
-    std::array<Kernel, 32> shaders;
+    std::array<Kernel, 33> shaders;
     std::array<std::vector<Draw>, 2> work;
     // The AHB slot may change independently of history parity on a cadence reset.
     std::array<Draw, 2> otherInput{};
     std::array<std::array<Draw, 6>, 2> generate;
+    std::array<std::array<Draw, 6>, 2> protect{};
     bool tiled = false;
     double originalUs = 0, tiledUs = 0;
     int zero{}, discard[4]{};
     unsigned maxFactor = 0;
     VkPhysicalDeviceMemoryProperties heaps{};
     VkPhysicalDeviceProperties props{};
-    Executor(ff4::Device g, Extent e, float scale, bool mask)
-        : gpu(g), graph(e, scale, mask), dev(g.device) {
+    Executor(ff4::Device g, Extent e, float scale, bool mask) : gpu(g), graph(e, scale, mask), dev(g.device) {
         vkGetPhysicalDeviceMemoryProperties(gpu.physical, &heaps);
         vkGetPhysicalDeviceProperties(gpu.physical, &props);
     }
@@ -176,8 +176,20 @@ class Executor {
         if (k.pipeline)
             return;
         Shader shader;
-#ifdef FF4_ANDROID_PYRAMID
-        if (id == 401 && !fitsPyramid(props.limits, 32) && fitsPyramid(props.limits, 16)) {
+#ifdef FF4_AUX_SHADERS
+        if (id == 401 && gpu.pyramidMode == ff4::PyramidMode::tiled && !fitsPyramid(props.limits, 16))
+            throw std::runtime_error("Tiled requires 256 lanes and 4096 bytes of shared memory");
+        if (id == 433) {
+            static constexpr uint32_t edgeCode[] =
+#include "ff4_edge.inc"
+                ;
+            shader.spirv.assign(std::begin(edgeCode), std::end(edgeCode));
+            shader.bindings = {0, 1, 3, 4, 16};
+            shader.x = shader.y = 16;
+            shader.z = 1;
+        } else if (id == 401 && (gpu.pyramidMode == ff4::PyramidMode::tiled ||
+                                 (gpu.pyramidMode == ff4::PyramidMode::automatic &&
+                                  !fitsPyramid(props.limits, 32) && fitsPyramid(props.limits, 16)))) {
             tiled = true;
             shader.spirv.assign(std::begin(pyramidCode), std::end(pyramidCode));
             shader.bindings = {0, 2, 3, 16, 17, 18, 19, 20, 21, 22, 23};
@@ -186,11 +198,11 @@ class Executor {
         } else
 #endif
         {
-            shader = mod.get(id, props.apiVersion < VK_API_VERSION_1_2);
+            shader = mod.get(id, props.apiVersion < VK_API_VERSION_1_2, gpu.mixedWeightDots);
         }
-#ifdef FF4_ANDROID_PYRAMID
+#ifdef FF4_AUX_SHADERS
         // Both implementations can use a common descriptor set layout.
-        if (id == 401 && gpu.probeQueue) {
+        if (id == 401 && gpu.pyramidMode == ff4::PyramidMode::automatic && gpu.probeQueue) {
             for (uint32_t slot : {0u, 2u, 3u, 16u, 17u, 18u, 19u, 20u, 21u, 22u, 23u})
                 if (std::find(shader.bindings.begin(), shader.bindings.end(), slot) == shader.bindings.end())
                     shader.bindings.push_back(slot);
@@ -202,9 +214,10 @@ class Executor {
             throw std::runtime_error("Unsupported workgroup in pass " + std::to_string(id));
         // The Vulkan 1.2 minimum for storage images may be too small
         // even on devices with a compatible workgroup size.
-        const auto storage = std::count_if(shader.bindings.begin(), shader.bindings.end(),
-                                           [](uint32_t b) { return b >= 16; });
-        if (storage > limits.maxPerStageDescriptorStorageImages || storage > limits.maxDescriptorSetStorageImages)
+        const auto storage =
+            std::count_if(shader.bindings.begin(), shader.bindings.end(), [](uint32_t b) { return b >= 16; });
+        if (storage > limits.maxPerStageDescriptorStorageImages ||
+            storage > limits.maxDescriptorSetStorageImages)
             throw std::runtime_error("LSFG 4.0 needs " + std::to_string(storage) +
                                      " storage images in pass " + std::to_string(id));
         k.slots = shader.bindings;
@@ -221,14 +234,16 @@ class Executor {
         check(vkCreatePipelineLayout(dev, &li, nullptr, &k.layout), "pipeline layout");
         auto result = pipeline(k.layout, shader.spirv.data(), shader.spirv.size() * 4, k.pipeline);
         if (result != VK_SUCCESS)
-            throw std::runtime_error("Kernel " + std::to_string(id) + " failed " + std::to_string(int(result)));
+            throw std::runtime_error("Kernel " + std::to_string(id) + " failed " +
+                                     std::to_string(int(result)));
     }
     VkResult pipeline(VkPipelineLayout layout, const uint32_t* code, size_t bytes, VkPipeline& out) {
         VkShaderModuleCreateInfo si{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         si.codeSize = bytes;
         si.pCode = code;
         VkShaderModule m{};
-        if (auto result = vkCreateShaderModule(dev, &si, nullptr, &m); result != VK_SUCCESS) return result;
+        if (auto result = vkCreateShaderModule(dev, &si, nullptr, &m); result != VK_SUCCESS)
+            return result;
         VkComputePipelineCreateInfo pi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         pi.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         pi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -317,6 +332,8 @@ class Executor {
         graph.build(0);
         for (const auto& p : graph.steps)
             makeKernel(mod, p.id);
+        if (gpu.edgeGuard)
+            makeKernel(mod, 433);
         external.reserve(outputs.size() + 2);
         external.push_back(view(input, VK_FORMAT_R8G8B8A8_UNORM));
         for (auto output : outputs)
@@ -325,7 +342,7 @@ class Executor {
             external.push_back(view(alternate, VK_FORMAT_R8G8B8A8_UNORM));
         makeImages();
         makeParams(alpha);
-        uint32_t cap = uint32_t(2 * graph.steps.size() + 16);
+        uint32_t cap = uint32_t(2 * graph.steps.size() + (gpu.edgeGuard ? 28 : 16));
         VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, cap},
                                         {VK_DESCRIPTOR_TYPE_SAMPLER, cap * 2},
                                         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, cap * 13},
@@ -335,8 +352,9 @@ class Executor {
         poolInfo.poolSizeCount = 4;
         poolInfo.pPoolSizes = sizes;
         check(vkCreateDescriptorPool(dev, &poolInfo, nullptr, &pool), "descriptor pool");
-#ifdef FF4_ANDROID_PYRAMID
-        if (!tiled && gpu.probeQueue && fitsPyramid(props.limits, 16)) {
+#ifdef FF4_AUX_SHADERS
+        if (gpu.pyramidMode == ff4::PyramidMode::automatic && !tiled && gpu.probeQueue &&
+            fitsPyramid(props.limits, 16)) {
             PyramidProbe probe{dev};
             tiled = probe.select(*this);
         }
@@ -354,7 +372,15 @@ class Executor {
             for (unsigned factor = 2; factor <= maxFactor; ++factor) {
                 for (unsigned j = 1; j < factor; ++j) {
                     const int t = factor == 2 ? 1 : factor == 3 ? int(j + 1) : j == 2 ? 1 : j == 1 ? 4 : 5;
-                    generate[i].at(n++) = bind(graph.steps.back(), t, int(j + (twoSets ? i * groupSize : 0)));
+                    const int out = int(j + (twoSets ? i * groupSize : 0));
+                    if (gpu.edgeGuard) {
+                        Pass edge{433,
+                                  graph.screen.divided(16, 16),
+                                  {graph.originals[1 - i], graph.originals[i]},
+                                  {Plan::output}};
+                        protect[i].at(n) = bind(edge, t, out);
+                    }
+                    generate[i].at(n++) = bind(graph.steps.back(), t, out);
                 }
             }
         }
@@ -409,6 +435,11 @@ class Executor {
             int start = (factor == 2 ? 0 : factor == 3 ? 1 : 3);
             for (unsigned i = 0; i < factor - 1; i++)
                 draw(generate[bank][start + i]);
+            if (gpu.edgeGuard) {
+                sync(cb);
+                for (unsigned i = 0; i < factor - 1; ++i)
+                    draw(protect[bank][start + i]);
+            }
         }
     }
 };

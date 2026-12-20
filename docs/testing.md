@@ -52,3 +52,23 @@ Run Lab used 61 procedurally rendered 1280 × 720 inputs at 30 Hz, 60 separately
 Both devices reported a 1024-invocation limit, 32 KiB shared memory and 48 valid timestamp bits. At 75% the first pass fell from 43.26 to 7.95 ms on Adreno 650, but rose from 0.25 to 1.32 ms on Adreno 840. A separate short test on the tablet compared 1.1 plus extensions against the normal 1.2 path and produced identical outputs at 6.25 and 6.24 ms respectively at 70% flow. No Adreno 7xx device has been measured here.
 
 At 75% on Adreno 650, the mean absolute RGB difference between paths was 0.0360 on the 0–255 scale. 99.95% of channel values changed by at most one, with a maximum of 22. Mean frame PSNR against ground truth was 28.1963 dB before and 28.1964 dB after. In the band 4–24 pixels outside the geometry mask, mean absolute RGB error was 9.1629 before and 9.1624 after. Rounding can change individual pixels and interpolation artifacts remain possible.
+
+## Mixed precision and edge protection
+
+The following results use the same 720p running sequence at 75% flow and 2×. On Adreno 840 with original preprocessing, median GPU time fell from 7.00 to 5.72 ms with mixed FP16. A second pass measured 7.00 and 5.71 ms. Mean frame PSNR against the 60 true midpoints changed from 28.1962 to 28.1963 dB. The mean absolute RGB difference between outputs was 0.114 on the 0–255 scale. Individual pixels can differ. The timing excludes decode, display and host transfers. Power was not measured.
+
+On this tablet, enabling the experimental guard with mixed FP16 changed median time from 5.71 to 5.80 ms. Mean error 4–24 pixels outside the runner went from 9.1614 to 9.1592, while mean PSNR went from 28.1963 to 28.1935 dB. This scene shows no meaningful overall quality gain. The guard stays off by default.
+
+### Standalone motion checks at 75% flow
+
+These measurements use the 512 × 320 moving target, eight input pairs and the replay flags below. Each run passed frame count and ordering checks. Entries are median center errors in pixels. Android outputs for the explicit paths matched the corresponding earlier device replay byte for byte.
+
+| GPU | Options | 2× | 3× | 4× |
+| --- | --- | ---: | ---: | ---: |
+| Adreno 650 | `--guard --pyramid=tiled` | 0.275 | 0.472 | 0.519 |
+| Adreno 840 | `--mixed-fp16 --guard --pyramid=original` | 0.280 | 0.464 | 0.537 |
+| RTX 3080 Ti | Defaults, auxiliary passes excluded | 0.261 | 0.458 | 0.581 |
+| RTX 3080 Ti | `--mixed-fp16` | 0.265 | 0.452 | 0.564 |
+| RTX 3080 Ti | `--mixed-fp16 --guard --pyramid=tiled` | 0.265 | 0.452 | 0.564 |
+
+On Vulkan 1.1 the explicit mixed-precision request was rejected. In automatic mode without guard at 2×, the phone selected tiled and the tablet selected original. These checks test the standalone runtime. They do not measure screen refresh or sustained streaming throughput.

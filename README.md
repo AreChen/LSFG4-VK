@@ -45,10 +45,18 @@ build/ff4-replay "/path/to/Lossless.dll" source.rgba mid.rgba 512 320 4 100
 python tests/motion.py check mid.rgba 4
 ~~~
 
+Optional replay flags go after the flow percentage.
+
+- `--mixed-fp16` uses half precision for selected weight dot products. This requires Vulkan 1.2+ and `shaderFloat16`. Baseline FP32 remains the default.
+- `--pyramid=auto|original|tiled` selects the first preprocessing pass. The default is auto. The [GPU probe](docs/testing.md#android-pyramid-performance) chose tiled on Adreno 650 and original on Adreno 840.
+- `--guard` enables experimental correction of stationary edges. It defaults to off. The measured quality improvement was negligible in our running scene.
+
+Tiled preprocessing and guard need `glslc` at build time. Android enables these passes by default. On desktop, configure with `-DFF4_BUILD_AUX_SHADERS=ON` to include them. See [device requirements](docs/integration.md#runtime-options) and [measurements](docs/testing.md#mixed-precision-and-edge-protection).
+
 [Porting guide](docs/integration.md) · [Runnable example](examples/replay.cpp) · [Public API](include/ff4/session.hpp)
 
 ## Status
 
-Verified on an Adreno 840 tablet and a GeForce RTX 3080 Ti. The Android integration is tracked in [XStreaming #363](https://github.com/Geocld/XStreaming/pull/363). This repository ships a library and a replay tool. It contains no player APK, model, DLL, shader dump or captured game footage.
+Verified on OnePlus 8 (Adreno 650, Vulkan 1.1), an Adreno 840 tablet and a GeForce RTX 3080 Ti. The Android integration is tracked in [XStreaming #363](https://github.com/Geocld/XStreaming/pull/363). This repository ships a library and a replay tool. It contains no player APK, model, DLL, shader dump or captured game footage.
 
 The original runtime is available under [GNU GPL v3.0 only](LICENSE). Dependencies retain their own notices and licenses. This independent project has no affiliation with Lossless Scaling. See [NOTICE.md](NOTICE.md).

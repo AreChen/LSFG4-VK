@@ -12,13 +12,15 @@ struct Shader {
     std::vector<uint32_t> spirv;
     std::vector<uint32_t> bindings;
     uint32_t x = 0, y = 0, z = 0;
-    void compile(const uint8_t* data, size_t length, bool compat11) {
+    void compile(const uint8_t* data, size_t length, bool compat11, bool mixed) {
         dxvk::DxbcReader reader(reinterpret_cast<const char*>(data), length);
         dxvk::DxbcModule shader(reader);
         dxvk::DxbcModuleInfo info{};
         info.spirvMinor = compat11 ? 4 : 5;
+        info.mixedWeightDots = mixed;
         auto result = shader.compile(info, "CS");
-        if (shader.icbInfo().size || result.dwords() < 5 || result.data()[1] != (compat11 ? 0x10400u : 0x10500u))
+        if (shader.icbInfo().size || result.dwords() < 5 ||
+            result.data()[1] != (compat11 ? 0x10400u : 0x10500u))
             throw std::runtime_error("Unexpected DXBC conversion");
         spirv.assign(result.data(), result.data() + result.dwords());
         for (size_t i = 5; i < spirv.size();) {
@@ -80,11 +82,13 @@ struct Module {
         throw std::runtime_error("Missing model resource " + std::to_string(id));
     }
     static bool matches(const std::vector<uint8_t>& bytes) {
-        return bytes.size() == 6267904 && picosha2::hash256_hex_string(bytes) ==
-            "91bf76c28891de37b93ebf34c21b4f195da518a0a6f69e9f5dd642e04bb0d540";
+        return bytes.size() == 6267904 &&
+               picosha2::hash256_hex_string(bytes) ==
+                   "91bf76c28891de37b93ebf34c21b4f195da518a0a6f69e9f5dd642e04bb0d540";
     }
     explicit Module(const std::vector<uint8_t>& bytes) : file(bytes) {
-        if (!matches(file)) throw std::runtime_error("Expected Lossless.dll from Steam build 27515791");
+        if (!matches(file))
+            throw std::runtime_error("Expected Lossless.dll from Steam build 27515791");
         auto pe = u32(60);
         require(u16(0) == 0x5a4d && u32(pe) == 0x4550 && u16(pe + 24) == 0x20b);
         rva = u32(pe + 24 + 128);
@@ -98,14 +102,17 @@ struct Module {
         }
         require(base != 0);
     }
-    Shader get(int resource, bool compat11) const {
+    Shader get(int resource, bool compat11, bool mixed = false) const {
         auto entry = find(find(find(base, 10, true), resource, true), 1033, false);
         auto ptr = u32(entry), len = u32(entry + 4);
         require(ptr >= rva && len >= 32 && len <= 1024 * 1024);
         size_t offset = base + (ptr - rva);
         require(offset <= file.size() - len && u32(offset) == 0x43425844 && u32(offset + 24) == len);
         Shader shader;
-        shader.compile(file.data() + offset, len, compat11);
+        shader.compile(file.data() + offset, len, compat11,
+                       mixed &&
+                           ((resource >= 406 && resource <= 409) || (resource >= 412 && resource <= 414) ||
+                            (resource >= 423 && resource <= 425)));
         return shader;
     }
 };

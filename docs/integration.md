@@ -43,6 +43,32 @@ Wait for all recorded work to finish before destroying a session, the device or 
 
 The [sample](../examples/replay.cpp) deliberately uses a blocking queue wait and host staging for reproducibility. A real player should drive submission and display with fences or semaphores and an explicit presentation budget.
 
-### Optional Android probe
+## Runtime options
 
-The Android build requires the NDK shader tools. Set Device.probeQueue and Device.probeFamily to a matching compute queue and its family and serialize access to that queue during Session construction to allow automatic first-pass tuning. Otherwise no probe is submitted. Session::usesTiledPyramid reports the selected implementation. See [measurements](testing.md#android-pyramid-performance).
+The defaults preserve FP32 weight computation and leave the edge pass disabled. Rebuild callers against the new `ff4::Device` layout. Configure the options before constructing a session.
+
+~~~cpp
+ff4::Device runtime{physical, device};
+runtime.probeQueue = queue;
+runtime.probeFamily = family;
+runtime.pyramidMode = ff4::PyramidMode::automatic;
+runtime.mixedWeightDots = enabledShaderFloat16 && ff4::supportsMixedPrecision(physical);
+runtime.edgeGuard = false;
+ff4::Session session(runtime, config, slots, licensedBytes);
+~~~
+
+### Precision
+
+Use `ff4::supportsMixedPrecision(physical)` alongside `ff4::supports(physical)` during device selection. The precision check queries Vulkan 1.2+ and physical `shaderFloat16` support. Set `enabledShaderFloat16` only if your host also enabled that feature on the logical device. The replay example chains `VkPhysicalDeviceShaderFloat16Int8Features` at device creation. The explicit FP16 request fails on Vulkan 1.1. Keep it disabled there.
+
+Only selected four-component dot products with literal weights use FP16. The runtime converts their results back to FP32. Coordinates and downstream accumulation retain their original precision. The model on disk is unchanged.
+
+### Preprocessing and edge protection
+
+The CMake option `FF4_BUILD_AUX_SHADERS` defaults to on for Android and off elsewhere. It requires `glslc` to compile the two independent GLSL passes. Set `FF4_GLSLC` to the compiler path if needed. A build without these passes supports original preprocessing and rejects forced tiled mode or edge protection.
+
+- `PyramidMode::automatic` uses the original when available unless a probe favors the tiled path. Provide a matching compute queue and family to run the synchronous probe. Serialize access to that queue during session construction. Without a queue, the smaller workgroup is chosen only if the original exceeds device limits and tiled fits. Read `Session::usesTiledPyramid()` to confirm the choice.
+- `PyramidMode::original` and `PyramidMode::tiled` skip timing. Use these overrides to compare both paths at the same resolution.
+- `edgeGuard` adds one in-place pass per generated image. Each invocation checks agreement between the two source frames and neighboring samples. It only reads its own generated pixel. Use an RGBA8 storage image supporting reads and writes. This pass does not reconstruct newly revealed background.
+
+See [GPU timings](testing.md#android-pyramid-performance) and [precision and edge tests](testing.md#mixed-precision-and-edge-protection).
