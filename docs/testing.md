@@ -4,6 +4,26 @@
 
 The CTest target checks 45 graph schedules (five sizes, three flow fractions and three consecutive history banks), graph indices, invalid parameters and rejection of unrelated files. It was run on Windows x64, Android ARM64 and Debian under WSL2. The Linux check did not measure GPU performance.
 
+## Model import regression
+
+CTest builds an in-memory PE fixture with the expected resource IDs and fake bytecode. It checks rejection of the unsupported payload, truncated sections, invalid offsets and oversized directory counts. No model is bundled. To test an owner-supplied file on the CPU:
+
+~~~sh
+build/ff4-tests "/path/to/Lossless.dll"
+~~~
+
+The optional test accepts the supported file, appends one unrelated byte in memory and checks that it still passes. It then changes bytes in DXBC payloads and checks rejection. These cases passed on Windows x64 and Linux under WSL2. The Android arm64 target was cross-compiled.
+
+The Windows GPU regression used the same 512×320 input from `tests/motion.py`, 100% flow, original preprocessing, mixed FP16 and the same licensed file on an RTX 3080 Ti. Compared with the previous local build, all generated RGBA files matched byte for byte.
+
+| Multiplier | Generated frames | Median position error |
+| --- | ---: | ---: |
+| 2× | 8 | 0.118 px |
+| 3× | 16 | 0.227 px |
+| 4× | 24 | 0.271 px |
+
+This checks for changes in the replay output on one input sequence. The [desktop streaming measurements](https://github.com/AreChen/XStreamingDesktop/tree/2b7c806b39b034b38be30db711db2accda34290b) are separate host tests.
+
 ## Reproducible GPU test
 
 Use [tests/motion.py](../tests/motion.py) with the [replay CLI](../README.md#try-an-interpolation). Python 3 is sufficient. Use a separate output path for each multiplier. A textured target moves 16 pixels per input interval over eight intervals. The script counts the generated frames, checks that the target advances inside the correct interval, and measures its center against the expected position.

@@ -11,7 +11,11 @@ target_link_libraries(your_player PRIVATE LSFG4::Vulkan)
 
 Request Vulkan 1.2 when available. Vulkan 1.1 devices must expose all three names in `ff4::extensions11`. Enable these extensions at device creation and chain `VkPhysicalDeviceVulkanMemoryModelFeatures` with vulkanMemoryModel set to true. The compiler targets SPIR-V 1.4 with SPV_KHR_vulkan_memory_model for Vulkan 1.1 physical devices and SPIR-V 1.5 for newer devices. Call `ff4::supports(physical)` for an initial feature check. The host must **enable** robustBufferAccess, shaderStorageImageExtendedFormats, shaderStorageImageWriteWithoutFormat and vulkanMemoryModel when creating the device. Use a compute queue. The replay example shows these steps. The runtime also checks optimal tiling, storage descriptors and dispatch limits during initialization. Some devices advertising Vulkan 1.2 may still fail initialization. Keep normal playback available if this happens.
 
-The one supported owner-supplied file is Lossless.dll from Steam build 27515791 (6,267,904 bytes). Its SHA-256 is `91bf76c28891de37b93ebf34c21b4f195da518a0a6f69e9f5dd642e04bb0d540`. A change of build may change resource IDs and layouts. The session rejects an unknown file before decoding resources.
+## Model compatibility
+
+Read the user's Steam `Lossless.dll` into memory as data. Limit reads to `ff4::maxFileBytes` (64 MiB) before allocating. The [replay loader](../examples/replay.cpp) shows one way to do this. Run `ff4::accepts(bytes)` before replacing a working import. It runs on the CPU, returns false for malformed or unsupported files and says nothing about GPU capabilities. Pass the same bytes to `Session`, which checks them again before translating the shaders. Keep the previous file or normal playback available if initialization fails.
+
+The [resource reader](../src/model.hpp) checks the PE32+ resource table, then the 32 DXBC programs at RT_RCDATA IDs 401–432, language 1033. It hashes the little-endian 32-bit length and payload of each program in ascending ID order. The digest covers the required programs only. The loader never executes DLL code. File timestamps, unrelated resources and trailing metadata can change. A different model payload, a missing ID or an incompatible layout still fails validation. Do not use this result to establish the authenticity of an executable or to load the DLL with the system loader.
 
 ## Images and sequencing
 
@@ -42,6 +46,16 @@ For each valid pair the final synthesis runs once per intermediate time. At 2× 
 Wait for all recorded work to finish before destroying a session, the device or the images. Recreate the session on a size, scale or multiplier change. A second set of three 1440p output images adds about 42 MiB at 4×. The session's allocatedBytes reports internal allocations only.
 
 The [sample](../examples/replay.cpp) deliberately uses a blocking queue wait and host staging for reproducibility. A real player should drive submission and display with fences or semaphores and an explicit presentation budget.
+
+## Desktop playback
+
+The [XStreamingDesktop integration](https://github.com/Geocld/XStreamingDesktop/pull/83) illustrates two host strategies. That PR pins an earlier core and applies the resource check locally. This revision includes the 4.0 check in the library.
+
+- **Windows** can compute all phases and read back only those the display can use. At 30 FPS input, 4× and 60 Hz, the host can choose the midpoint and the next original. Carry fractional timing between callbacks to avoid accumulating drift. Track total output and draws separately.
+- **Linux** can import decoded surfaces, convert NV12 to RGBA8 on the GPU, then feed the images to the session. A second output bank lets the host present one set while later work uses the other. With separate queue families, transfer ownership and synchronize both directions before reusing a bank. Keep history updates ordered on the compute queue. Mailbox and FIFO selection belongs to the host swapchain.
+- **Both** should preserve a path for original frames if the device or model check fails. Use the stream timestamps for any gap decisions. A discontinuity may require a fresh seed even when the network continues sending frames.
+
+The library itself does not depend on VA-API, DMA-BUF, Electron, a swapchain or a window system.
 
 ## Runtime options
 

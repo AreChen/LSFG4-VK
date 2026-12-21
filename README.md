@@ -10,11 +10,27 @@
 
 *Our Run Lab test scene. Look at the cap and road markings behind the runner. This is one deliberately difficult frame. See [the full test conditions](docs/testing.md) for the averages and cases that got worse.*
 
+## Using XStreaming?
+
+For player setup, follow the [desktop guide](https://github.com/AreChen/XStreamingDesktop/blob/5f504dee8e491bcd2fe239f0782b1e5b64050e8f/wiki/lsfg/README.md) or [Android guide](https://github.com/Geocld/XStreaming/blob/main/docs/lsfg4-android.md). You only need to build this library if you are integrating it or running the standalone sample.
+
+**Find the model** in your own copy of [Lossless Scaling](https://store.steampowered.com/app/993090/). In Steam, select the latest default branch, wait for the update, then right-click **Lossless Scaling → Manage → Browse local files**. Choose **`Lossless.dll`**. If you previously chose the `lsfg-vk` branch, switch back to the default first. The separate `lsfg-vk.dll` file is for 3.1.
+
+**[Watch the Windows and Linux Xbox demo](https://raw.githubusercontent.com/AreChen/XStreamingDesktop/2b7c806b39b034b38be30db711db2accda34290b/XStreaming-LSFG4.mp4)** · 32 s · 1080p60 · [HUD samples and traces](https://github.com/AreChen/XStreamingDesktop/tree/2b7c806b39b034b38be30db711db2accda34290b)
+
+| Integration | What runs on the client |
+| --- | --- |
+| [Windows x64](https://github.com/Geocld/XStreamingDesktop/pull/83) | RTX 3080 Ti, 1440p. At 3× the client produced 90.00 FPS including originals and drew 59.89 FPS at the observed display cadence. |
+| [Linux handheld](https://github.com/Geocld/XStreamingDesktop/pull/83) | ROG Ally Z1 Extreme, Bazzite, VA-API and DMA-BUF. At 1080p HQ and 3× the client produced 89.73 FPS. X11 recorded 88.63 distinct presentation ticks/s. |
+| [Android](https://github.com/Geocld/XStreaming/pull/363) | Native streaming with Vulkan. The [device tests](docs/testing.md) cover Vulkan 1.1 with extensions, mixed precision and preprocessing options. |
+
+These are short client runs. The two desktop clients used different resolutions and measurement methods. The library records GPU work. The host selects the input cadence, handles gaps and schedules presentation. See [desktop integration notes](docs/integration.md#desktop-playback).
+
 ## What you need
 
 - CMake 3.22+, a C++20 compiler and the Vulkan SDK, or an Android NDK toolchain.
 - Vulkan 1.2+ or Vulkan 1.1 with the [required features](docs/integration.md). The replay tool skips software devices.
-- Your own licensed copy of **Lossless.dll** from Steam build **27515791** of Lossless Scaling for GPU inference. The exact file is validated before the runtime reads its resources. No DLL is needed to build or run CTest.
+- Your own 4.0 `Lossless.dll` for interpolation. Building and running CTest need no DLL. The library [validates the 32 required compute programs](docs/integration.md#model-compatibility), so unrelated Steam packaging updates can work without changing this library.
 
 The runtime implements the GPU resource graph, descriptor mapping, feature history, shared motion estimation across output phases and alternating sets of output images. The LSFG model and compute programs come from the user-supplied file. The library reads it as data and translates selected compute resources in memory. It never loads the DLL as executable code.
 
@@ -45,6 +61,8 @@ build/ff4-replay "/path/to/Lossless.dll" source.rgba mid.rgba 512 320 4 100
 python tests/motion.py check mid.rgba 4
 ~~~
 
+The last four numbers are **width, height, multiplier and flow percentage**. A 4× replay of nine input frames writes 24 intermediate frames. To check a local DLL without using the GPU, run `build/ff4-tests "/path/to/Lossless.dll"` (on Windows, `build/Release/ff4-tests.exe`). If the check fails, confirm the Steam branch and filename. A changed model requires a compatibility review.
+
 Optional replay flags go after the flow percentage.
 
 - `--mixed-fp16` uses half precision for selected weight dot products. This requires Vulkan 1.2+ and `shaderFloat16`. Baseline FP32 remains the default.
@@ -57,6 +75,6 @@ Tiled preprocessing and guard need `glslc` at build time. Android enables these 
 
 ## Status
 
-Verified on OnePlus 8 (Adreno 650, Vulkan 1.1), an Adreno 840 tablet and a GeForce RTX 3080 Ti. The Android integration is tracked in [XStreaming #363](https://github.com/Geocld/XStreaming/pull/363). This repository ships a library and a replay tool. It contains no player APK, model, DLL, shader dump or captured game footage.
+This repository ships a library and a replay tool. It contains no player APK, model, DLL, shader dump or captured game footage.
 
 The original runtime is available under [GNU GPL v3.0 only](LICENSE). Dependencies retain their own notices and licenses. This independent project has no affiliation with Lossless Scaling. See [NOTICE.md](NOTICE.md).
