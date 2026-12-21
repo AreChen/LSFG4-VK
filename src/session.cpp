@@ -44,7 +44,14 @@ bool supportsMixedPrecision(VkPhysicalDevice physical) {
     vkGetPhysicalDeviceFeatures2(physical, &query);
     return precision.shaderFloat16;
 }
-bool accepts(const std::vector<uint8_t>& file) { return fg4::Module::matches(file); }
+bool accepts(const std::vector<uint8_t>& file) {
+    try {
+        const fg4::Model model(file);
+        return true;
+    } catch (const std::runtime_error&) {
+        return false;
+    }
+}
 struct Session::State {
     const uint32_t multiplier;
     const bool dual, alternate;

@@ -26,12 +26,13 @@ uint32_t number(std::string_view s, uint32_t low, uint32_t high) {
 }
 std::vector<uint8_t> readModel(const char* path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
-    if (!f || f.tellg() != 6267904)
-        throw std::runtime_error("Missing or unsupported Lossless.dll");
-    std::vector<uint8_t> bytes(6267904);
+    const std::streamoff length = f.tellg();
+    if (length <= 0 || length > static_cast<std::streamoff>(ff4::maxFileBytes))
+        throw std::runtime_error("Cannot read Lossless.dll or file exceeds 64 MiB");
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
     f.seekg(0);
     if (!f.read(reinterpret_cast<char*>(bytes.data()), bytes.size()) || !ff4::accepts(bytes))
-        throw std::runtime_error("Unrecognized file. Use a licensed copy from build 27515791.");
+        throw std::runtime_error("Unsupported model. Use Lossless.dll from the default Steam branch of Lossless Scaling.");
     return bytes;
 }
 

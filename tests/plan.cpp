@@ -2,7 +2,9 @@
 #include <ff4/session.hpp>
 #include "graph.hpp"
 #include "pyramid_probe.hpp"
+#include <algorithm>
 #include <cstdio>
+#include <fstream>
 #include <limits>
 #include <stdexcept>
 namespace {
@@ -18,8 +20,74 @@ template <class F> void rejects(F f) {
     }
     throw std::runtime_error("Invalid argument accepted");
 }
+// Exercise the PE reader without distributing real model data. All 32 entries
+// point to one fake DXBC header. Even a complete directory must fail the digest.
+void checkContainer() {
+    constexpr unsigned root = 512, size = 4096;
+    std::vector<uint8_t> bytes(root + size);
+    auto put = [&](size_t i, uint32_t v) {
+        for (int j = 0; j < 4; ++j)
+            bytes.at(i + j) = uint8_t(v >> (8 * j));
+    };
+    put(0, 0x5a4d);
+    put(60, 64);
+    put(64, 0x4550);
+    put(70, 1);
+    put(84, 136);
+    put(88, 0x20b);
+    put(216, 4096);
+    put(220, size);
+    put(236, 4096);
+    put(240, size);
+    put(244, root);
+    put(root + 12, 1u << 16);
+    put(root + 16, 10);
+    put(root + 20, 0x80000020);
+    put(root + 44, 32u << 16);
+    for (unsigned i = 0; i < 32; ++i) {
+        unsigned lang = 320 + 24 * i;
+        put(root + 48 + 8 * i, 401 + i);
+        put(root + 52 + 8 * i, 0x80000000 | lang);
+        put(root + lang + 12, 1u << 16);
+        put(root + lang + 16, 1033);
+        put(root + lang + 20, 1200);
+    }
+    put(root + 1200, 4096 + 1280);
+    put(root + 1204, 32);
+    put(root + 1280, 0x43425844);
+    put(root + 1280 + 24, 32);
+    require(!ff4::accepts(bytes));
+    for (unsigned offset : {60u, 216u, 220u, 244u, root + 44, root + 52, root + 1200, root + 1204}) {
+        auto broken = bytes;
+        std::fill_n(broken.begin() + offset, 4, 0xff);
+        require(!ff4::accepts(broken));
+    }
+    bytes.pop_back();
+    require(!ff4::accepts(bytes));
+}
+
+// Optional local check. Never write a copy of the supplied file to disk.
+void checkLicensedFile(const char* path) {
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    const std::streamoff length = in.tellg();
+    require(length > 0 && length < static_cast<std::streamoff>(ff4::maxFileBytes));
+    std::vector<uint8_t> bytes(static_cast<size_t>(length));
+    in.seekg(0);
+    require(bool(in.read(reinterpret_cast<char*>(bytes.data()), length)));
+    require(ff4::accepts(bytes));
+    bytes.push_back(1);
+    require(ff4::accepts(bytes));
+    for (size_t i = 0; i + 16 < bytes.size(); ++i)
+        if (bytes[i] == 'D' && bytes[i + 1] == 'X' && bytes[i + 2] == 'B' && bytes[i + 3] == 'C')
+            bytes[i + 16] ^= 1;
+    require(!ff4::accepts(bytes));
+    std::puts("Accepted a repackaged file and rejected changed model bytes.");
+}
 } // namespace
-int main() {
+int main(int argc, char** argv) {
+    checkContainer();
+    if (argc == 2)
+        checkLicensedFile(argv[1]);
     VkPhysicalDeviceLimits caps{};
     caps.maxComputeWorkGroupSize[0] = caps.maxComputeWorkGroupSize[1] = 256;
     caps.maxComputeSharedMemorySize = 4096;

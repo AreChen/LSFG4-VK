@@ -2,6 +2,7 @@
 #pragma once
 #include <vulkan/vulkan.h>
 #include <cstdint>
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -43,6 +44,9 @@ inline constexpr const char* extensions11[] = {
 // Capability check for device selection. Enable the documented features at device creation.
 bool supports(VkPhysicalDevice physical);
 bool supportsMixedPrecision(VkPhysicalDevice physical);
+// Maximum size of a user-supplied PE file. Check before allocating a read buffer.
+inline constexpr std::size_t maxFileBytes = 64 * 1024 * 1024;
+// CPU-only check of the 32 LSFG 4.0 programs. Does not authenticate unrelated DLL code.
 bool accepts(const std::vector<uint8_t>& file);
 class Session {
   public:
