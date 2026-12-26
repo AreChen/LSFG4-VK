@@ -2,7 +2,7 @@
 
 ## No licensed file required
 
-The CTest target checks 45 graph schedules (five sizes, three flow fractions and three consecutive history banks), graph indices, invalid parameters and rejection of unrelated files. It was run on Windows x64, Android ARM64 and Debian under WSL2. The Linux check did not measure GPU performance.
+The CTest target checks 90 schedules across five sizes, three flow fractions, three successive history banks and two scheduling modes. It verifies ordering of image reads and writes, stage boundaries, shared discard bindings, invalid parameters and rejection of unrelated files. These checks passed on Windows x64 and Debian under WSL2. The Android ARM64 build was cross-compiled. The Linux check did not measure GPU performance.
 
 ## Model import regression
 
@@ -34,7 +34,47 @@ Use [tests/motion.py](../tests/motion.py) with the [replay CLI](../README.md#try
 | 3× | 16 | 0.179 px | 0.214 px |
 | 4× | 24 | 0.239 px | 0.279 px |
 
-This simple target checks time ordering. It does not predict how hair or occlusions will look in games. The CLI's timer includes upload, readback and waiting for the queue. It excludes file I/O.
+This simple target checks time ordering. It does not predict how hair or occlusions will look in games. The CLI's wall timer includes upload, readback and waiting for the queue. It excludes file I/O. Add `--profile` for [GPU stage timings](integration.md#gpu-timestamps).
+
+To isolate scheduling, run the same source twice on the same GPU. On hardware without FP16 support, omit `--mixed-fp16` from both commands.
+
+~~~sh
+build/ff4-replay "/path/to/Lossless.dll" source.rgba base.rgba 512 320 4 100 --gpu=0 --profile --mixed-fp16 --pyramid=original
+build/ff4-replay "/path/to/Lossless.dll" source.rgba paired.rgba 512 320 4 100 --gpu=0 --profile --mixed-fp16 --pyramid=original --paired-flow
+~~~
+
+## Windows flow scheduling
+
+We tested a **temporary integration** of the scheduling and precision changes from [Android #370](https://github.com/Geocld/XStreaming/pull/370) with [LSFG4-VK f77fa3d](https://github.com/AreChen/LSFG4-VK/tree/f77fa3d24ac9efbea5b921414f78064809937004) and the [XStreamingDesktop Windows worker](https://github.com/AreChen/XStreamingDesktop/tree/5f504dee8e491bcd2fe239f0782b1e5b64050e8f). This test used synthetic motion, the native Node plugin and shared memory. It did not include Xbox streaming, decoding or display.
+
+We kept 2560×1440, 100% flow, original preprocessing and the existing mixed FP16 weight dots fixed. Each configuration ran three times in varying order on an RTX 3080 Ti with a PCIe 4.0 ×4 link. Each run used two blocks of 44 inputs with a history reset between them. After excluding eight warm-up inputs per block, each row has 216 samples per configuration.
+
+All times are medians in milliseconds with every generated image read back. GPU timestamps cover interpolation. A request runs from the Node call through receiving the result, including transfers and process communication.
+
+| Factor | GPU baseline | GPU paired | GPU paired + mixed features | Request baseline | Request paired |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2× | 2.286 | 1.955 | 2.048 | 12.827 | 12.647 |
+| 3× | 2.453 | 2.124 | 2.217 | 18.339 | 17.817 |
+| 4× | 2.622 | 2.289 | 2.376 | 23.722 | 22.740 |
+
+Paired scheduling reduced median GPU time by 12.7–14.5%. The 3× request P95 rose from 19.46 to 19.91 ms. At 4×, reading back only the midpoint for a simulated 30 FPS input and 60 Hz display reduced the paired request median to 12.69 ms. All three images were still generated. Transfer costs depend on the host and PCIe link. This test provides no AMD or Linux performance data.
+
+In a separate 1440p replay at **85% flow**, paired scheduling reduced barriers before synthesis from 332 to 166 and added 2.92 MiB of internal allocations on this GPU.
+
+- Changing only scheduling preserved RGB across 48 frames at 512×320 with two input slots and two output banks. With one input and one output bank, all 60 RGBA frames matched through advances and history resets at 75% and 100% flow.
+- With mixed features also enabled, the 48-frame comparison measured 68.25–68.29 dB RGB PSNR against baseline by multiplier. This measures agreement between implementations. Evaluating interpolation quality requires true intermediate frames.
+
+### Standalone replay regression
+
+We ran the public replay tool on Windows using the same nine RGBA source frames within each comparison. With only `--paired-flow` changed, the complete output files matched byte for byte in each row. Compare files on the **same** GPU and driver. Different GPUs can return slightly different values.
+
+| GPU | Size | Flow | Factor | Precision and preprocessing | Matching generated frames |
+| --- | --- | ---: | --- | --- | ---: |
+| RTX 3080 Ti | 512×320 | 100% | 2×, 3×, 4× | Mixed weight dots, original | 48 |
+| RTX 3080 Ti | 512×320 | 100% | 2× | FP32, original | 8 |
+| RTX 3080 Ti | 512×320 | 100% | 4× | Mixed weight dots, tiled, edge guard | 24 |
+| RTX 3080 Ti | 2560×1440 | 85% | 2× | Mixed weight dots, original | 8 |
+| Intel UHD Graphics 770 | 512×320 | 100% | 2×, 4× | Mixed weight dots, original | 32 |
 
 ## Run Lab
 

@@ -8,6 +8,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
@@ -43,6 +44,9 @@ struct Gpu {
     VkQueue queue{};
     VkCommandPool pool{};
     VkCommandBuffer cmd{};
+    VkQueryPool timestamps{};
+    uint64_t timestampMask{};
+    double tickMs{};
     VkBuffer transfer{};
     VkDeviceMemory host{};
     void* pixels{};
@@ -58,6 +62,7 @@ struct Gpu {
         if (d) {
             vkDeviceWaitIdle(d);
             vkDestroyCommandPool(d, pool, nullptr);
+            vkDestroyQueryPool(d, timestamps, nullptr);
             if (pixels)
                 vkUnmapMemory(d, host);
             vkDestroyBuffer(d, transfer, nullptr);
@@ -71,7 +76,7 @@ struct Gpu {
         vkDestroyInstance(instance, nullptr);
     }
 
-    void open(bool mixed) {
+    void open(bool mixed, bool profile, std::optional<uint32_t> requestedGpu) {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         uint32_t loader = 0;
         check(vkEnumerateInstanceVersion(&loader), "Vulkan loader");
@@ -84,7 +89,13 @@ struct Gpu {
         check(vkEnumeratePhysicalDevices(instance, &count, nullptr), "enumerate GPUs");
         std::vector<VkPhysicalDevice> devices(count);
         check(vkEnumeratePhysicalDevices(instance, &count, devices.data()), "enumerate GPUs");
-        for (auto p : devices) {
+        if (requestedGpu && *requestedGpu >= count)
+            throw std::invalid_argument("GPU index out of range");
+        bool missingTimestamps = false;
+        for (uint32_t index = 0; index < count; ++index) {
+            if (requestedGpu && index != *requestedGpu)
+                continue;
+            auto p = devices[index];
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(p, &props);
             if (props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU || !ff4::supports(p))
@@ -98,6 +109,11 @@ struct Gpu {
             for (uint32_t i = 0; i < n; ++i) {
                 if (!(qs[i].queueFlags & VK_QUEUE_COMPUTE_BIT))
                     continue;
+                const auto bits = qs[i].timestampValidBits;
+                if (profile && (!bits || bits > 64 || !(props.limits.timestampPeriod > 0))) {
+                    missingTimestamps = true;
+                    continue;
+                }
                 float priority = 1.f;
                 VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
                 queueInfo.pQueuePriorities = &priority;
@@ -133,16 +149,26 @@ struct Gpu {
                 device.probeQueue = queue;
                 device.probeFamily = family;
                 const auto& l = props.limits;
+                if (profile) {
+                    VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                    qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                    qi.queryCount = 4;
+                    check(vkCreateQueryPool(d, &qi, nullptr, &timestamps), "create timestamp pool");
+                    timestampMask = UINT64_MAX >> (64 - bits);
+                    tickMs = double(l.timestampPeriod) / 1e6;
+                }
                 std::cerr << "Compute lanes=" << l.maxComputeWorkGroupInvocations
                           << " size=" << l.maxComputeWorkGroupSize[0] << "x" << l.maxComputeWorkGroupSize[1]
-                          << " shared=" << l.maxComputeSharedMemorySize
-                          << " timestampBits=" << qs[i].timestampValidBits << "\n";
+                          << " shared=" << l.maxComputeSharedMemorySize << " timestampBits=" << bits
+                          << " GPU index=" << index << "\n";
                 std::cerr << "GPU: " << props.deviceName << " Vulkan " << VK_VERSION_MAJOR(props.apiVersion)
                           << "." << VK_VERSION_MINOR(props.apiVersion) << " SPIR-V 1."
                           << (props.apiVersion < VK_API_VERSION_1_2 ? 4 : 5) << "\n";
                 return;
             }
         }
+        if (missingTimestamps)
+            throw std::runtime_error("--profile requires a compute queue with timestamp support");
         throw std::runtime_error(mixed ? "No supported GPU with Vulkan 1.2 and shaderFloat16"
                                        : "No supported hardware Vulkan compute queue");
     }
@@ -232,7 +258,10 @@ struct Gpu {
         vkCmdCopyBufferToImage(cmd, transfer, image[b], VK_IMAGE_LAYOUT_GENERAL, 1, &region);
         barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-        auto range = session.record(cmd, b, frame ? ff4::Step::interpolate : ff4::Step::seed, b != 0);
+        if (timestamps)
+            vkCmdResetQueryPool(cmd, timestamps, 0, 4);
+        const auto step = frame ? ff4::Step::interpolate : ff4::Step::seed;
+        auto range = session.record(cmd, b, step, b != 0, ff4::Timestamps{timestamps, 0});
         if (range.count) {
             barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -252,24 +281,46 @@ struct Gpu {
         check(vkQueueWaitIdle(queue), "wait");
         return range.count;
     }
+    std::array<double, 3> stageTimes(bool interpolated) const {
+        // The queue is idle. A seed only writes the two preparation timestamps.
+        const uint32_t count = interpolated ? 4 : 2;
+        uint64_t ticks[4]{};
+        check(vkGetQueryPoolResults(device.device, timestamps, 0, count, sizeof(ticks), ticks,
+                                    sizeof(uint64_t), VK_QUERY_RESULT_64_BIT),
+              "read timestamps");
+        std::array<double, 3> ms{};
+        for (uint32_t i = 1; i < count; ++i)
+            ms[i - 1] = ((ticks[i] - ticks[i - 1]) & timestampMask) * tickMs;
+        return ms;
+    }
 };
 } // namespace
 
 int main(int argc, char** argv) try {
     if (argc < 8) {
         std::cerr << "ff4-replay Lossless.dll input.rgba intermediate.rgba width height factor flow-percent"
-                     " [--mixed-fp16] [--guard] [--pyramid=auto|original|tiled]\n";
+                     " [--mixed-fp16 [--mixed-features]] [--paired-flow] [--guard]"
+                     " [--pyramid=auto|original|tiled] [--profile] [--gpu=N]\n";
         return 2;
     }
     ff4::Config config{{number(argv[4], 128, 4096), number(argv[5], 128, 4096)},
                        number(argv[7], 25, 100) / 100.f,
                        number(argv[6], 2, 4)};
-    bool mixed = false, guard = false;
+    bool mixed = false, mixedFeatures = false, paired = false, guard = false, profile = false;
+    std::optional<uint32_t> requestedGpu;
     auto pyramid = ff4::PyramidMode::automatic;
     for (int i = 8; i < argc; ++i) {
         const std::string_view arg = argv[i];
         if (arg == "--mixed-fp16")
             mixed = true;
+        else if (arg == "--mixed-features")
+            mixedFeatures = true;
+        else if (arg == "--paired-flow")
+            paired = true;
+        else if (arg == "--profile")
+            profile = true;
+        else if (arg.starts_with("--gpu="))
+            requestedGpu = number(arg.substr(6), 0, UINT32_MAX);
         else if (arg == "--guard")
             guard = true;
         else if (arg == "--pyramid=original")
@@ -281,6 +332,8 @@ int main(int argc, char** argv) try {
         else
             throw std::invalid_argument("Unknown replay option: " + std::string(arg));
     }
+    if (mixedFeatures && !mixed)
+        throw std::invalid_argument("--mixed-features requires --mixed-fp16");
     auto bytes = readModel(argv[1]);
     std::ifstream in(argv[2], std::ios::ate | std::ios::binary);
     const auto len = in.tellg();
@@ -291,17 +344,25 @@ int main(int argc, char** argv) try {
     if (std::ifstream(argv[3], std::ios::binary).good())
         throw std::runtime_error("Choose a new output filename");
     Gpu gpu;
-    gpu.open(mixed);
+    gpu.open(mixed, profile, requestedGpu);
+    gpu.device.pairedFlow = paired;
+    gpu.device.mixedFeatures = mixedFeatures;
     gpu.device.edgeGuard = guard;
     gpu.device.pyramidMode = pyramid;
     auto images = gpu.prepare(config);
     ff4::Session session(gpu.device, config, images, bytes);
     std::cerr << "Weight dots: " << (mixed ? "mixed FP16" : "FP32") << " guard=" << guard << "\n";
     std::cerr << "Pyramid: " << (session.usesTiledPyramid() ? "tiled" : "original") << "\n";
+    std::cerr << "Paired flow=" << paired << " mixed features=" << mixedFeatures
+              << " pre-synthesis barriers=" << session.barrierCount()
+              << " allocated bytes=" << session.allocatedBytes() << "\n";
     std::ofstream out(argv[3], std::ios::binary);
     if (!out)
         throw std::runtime_error("Cannot open output");
-    std::cout << "input,intermediates,compute_and_staging_ms\n";
+    std::cout << "input,intermediates,compute_and_staging_ms";
+    if (profile)
+        std::cout << ",gpu_prepare_ms,gpu_flow_ms,gpu_synthesis_ms";
+    std::cout << '\n';
     for (size_t i = 0; i < size_t(len) / stride; ++i) {
         char* data = static_cast<char*>(gpu.pixels);
         if (!in.read(data, stride))
@@ -311,7 +372,11 @@ int main(int argc, char** argv) try {
         auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (n && !out.write(data + stride, n * stride))
             throw std::runtime_error("Write failed");
-        std::cout << i << ',' << n << ',' << ms << '\n';
+        std::cout << i << ',' << n << ',' << ms;
+        if (profile)
+            for (double duration : gpu.stageTimes(n != 0))
+                std::cout << ',' << duration;
+        std::cout << '\n';
     }
     out.close();
     if (!out)

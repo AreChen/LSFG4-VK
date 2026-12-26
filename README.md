@@ -66,8 +66,13 @@ The last four numbers are **width, height, multiplier and flow percentage**. A 4
 Optional replay flags go after the flow percentage.
 
 - `--mixed-fp16` uses half precision for selected weight dot products. This requires Vulkan 1.2+ and `shaderFloat16`. Baseline FP32 remains the default.
+- `--paired-flow` gives forward and backward flow separate workspace and batches independent passes. It trades some GPU memory for fewer barriers.
+- `--mixed-features` extends `--mixed-fp16` to feature extraction. Pass both flags. This can change individual pixels and may cost time on some GPUs.
+- `--profile` adds GPU timings for preparation, motion estimation and synthesis to the CSV. Use `--gpu=N` to select a physical device by its zero-based Vulkan enumeration index.
 - `--pyramid=auto|original|tiled` selects the first preprocessing pass. The default is auto. The [GPU probe](docs/testing.md#android-pyramid-performance) chose tiled on Adreno 650 and original on Adreno 840.
 - `--guard` enables experimental correction of stationary edges. It defaults to off. The measured quality improvement was negligible in our running scene.
+
+**Desktop tuning.** Try `--paired-flow` first, keeping precision and flow scale fixed. In a [Windows worker test](docs/testing.md#windows-flow-scheduling) on one RTX 3080 Ti, median interpolation time fell 12.7–14.5% at 1440p. Including copies and IPC, median request time fell 1.4–4.1%. Adding `--mixed-features` made GPU computation slower on this card. Both options default to off.
 
 Tiled preprocessing and guard need `glslc` at build time. Android enables these passes by default. On desktop, configure with `-DFF4_BUILD_AUX_SHADERS=ON` to include them. See [device requirements](docs/integration.md#runtime-options) and [measurements](docs/testing.md#mixed-precision-and-edge-protection).
 

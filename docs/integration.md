@@ -59,7 +59,7 @@ The library itself does not depend on VA-API, DMA-BUF, Electron, a swapchain or 
 
 ## Runtime options
 
-The defaults preserve FP32 weight computation and leave the edge pass disabled. Rebuild callers against the new `ff4::Device` layout. Configure the options before constructing a session.
+The defaults preserve the original schedule and FP32 weight computation, with edge protection off. Rebuild callers against the new `ff4::Device` layout. Configure the options before constructing a session.
 
 ~~~cpp
 ff4::Device runtime{physical, device};
@@ -68,14 +68,36 @@ runtime.probeFamily = family;
 runtime.pyramidMode = ff4::PyramidMode::automatic;
 runtime.mixedWeightDots = enabledShaderFloat16 && ff4::supportsMixedPrecision(physical);
 runtime.edgeGuard = false;
+runtime.pairedFlow = true;     // Opt in to batching for this session.
+runtime.mixedFeatures = false; // Keep the existing precision for feature extraction.
 ff4::Session session(runtime, config, slots, licensedBytes);
 ~~~
+
+### Flow scheduling
+
+`pairedFlow` gives the two flow directions separate scratch images. At initialization the runtime groups passes that can run together based on the images bound for reading and writing. The host still submits one ordered stream of work per session. The option works independently of mixed precision.
+
+Compare `Session::allocatedBytes()` and `Session::barrierCount()` at the same resolution and flow scale. The latter counts compute barriers before synthesis for an interpolated pair. Reset, synthesis and edge protection are excluded. The [Windows test](testing.md#windows-flow-scheduling) shows why a player should also measure the time spent copying frames.
 
 ### Precision
 
 Use `ff4::supportsMixedPrecision(physical)` alongside `ff4::supports(physical)` during device selection. The precision check queries Vulkan 1.2+ and physical `shaderFloat16` support. Set `enabledShaderFloat16` only if your host also enabled that feature on the logical device. The replay example chains `VkPhysicalDeviceShaderFloat16Int8Features` at device creation. The explicit FP16 request fails on Vulkan 1.1. Keep it disabled there.
 
 Only selected four-component dot products with literal weights use FP16. The runtime converts their results back to FP32. Coordinates and downstream accumulation retain their original precision. The model on disk is unchanged.
+
+Set `mixedFeatures` to extend this optimization to feature extraction. Session construction rejects `mixedFeatures = true` without `mixedWeightDots = true`. Test this separately from scheduling because it can affect both pixel values and performance.
+
+### GPU timestamps
+
+Omit the final argument to `record` for normal playback. To profile a frame, use a queue family with nonzero `timestampValidBits` and allocate four consecutive queries in a `VK_QUERY_TYPE_TIMESTAMP` pool. The host owns the pool and resets the range before recording.
+
+~~~cpp
+vkCmdResetQueryPool(cmd, pool, firstQuery, 4);
+auto range = session.record(cmd, bank, ff4::Step::interpolate, alternate,
+                            ff4::Timestamps{pool, firstQuery});
+~~~
+
+The four timestamps bracket preparation, motion estimation and synthesis in that order. The last stage includes edge protection if enabled. For `seed` and `advance`, read **only the first two** queries. Wait for the submission to finish before reading results or reusing slots. Compute adjacent tick differences modulo the queue's valid timestamp bits and multiply by `timestampPeriod` to obtain nanoseconds. The [replay example](../examples/replay.cpp) reports milliseconds with `--profile`.
 
 ### Preprocessing and edge protection
 

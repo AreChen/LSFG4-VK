@@ -58,8 +58,13 @@ python tests/motion.py check mid.rgba 4
 回放命令的光流百分比后可追加以下参数。
 
 - `--mixed-fp16` 仅将部分权重点积改为半精度。默认使用 FP32。混合精度需要 Vulkan 1.2 及以上和 `shaderFloat16` 支持。
+- `--paired-flow` 为正反向光流分配独立的临时空间，把互不依赖的计算放在同一批执行。会多占用一些显存，减少同步等待。
+- `--mixed-features` 将半精度点积扩展到特征提取，须同时指定 `--mixed-fp16`。部分像素可能有变化，部分显卡上也可能更慢。
+- `--profile` 在 CSV 中增加预处理与特征提取、运动估计、合成三个阶段的 GPU 耗时。可用 `--gpu=N` 按 Vulkan 枚举顺序指定显卡，序号从 0 开始。
 - `--pyramid=auto|original|tiled` 选择首轮预处理路径。默认自动测速。本次实测 Adreno 650 选择分块，Adreno 840 保留原始路径。分块不会降低光流分辨率。
 - `--guard` 启用实验性的静态边缘保护。默认关闭。本次跑步场景中画质收益很小。
+
+**桌面端建议先固定精度和光流比例，单独测试 `--paired-flow`。** 在 RTX 3080 Ti 的 [Windows 工作进程对照测试](docs/testing.md#windows-flow-scheduling)中，1440p 插帧计算耗时中位数降低了 12.7%～14.5%。计入复制和跨进程通信后，整次请求耗时中位数降低了 1.4%～4.1%。再启用 `--mixed-features` 会让这张卡的计算变慢。两项优化默认都关闭。
 
 分块与边缘保护需要构建时使用 `glslc`。Android 默认编译这两个功能，桌面端可在 CMake 配置时加 `-DFF4_BUILD_AUX_SHADERS=ON`。详见[接口用法](docs/integration.md#runtime-options)和[实测数据](docs/testing.md#mixed-precision-and-edge-protection)。
 
