@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <ff4/session.hpp>
+#include "output_range.hpp"
 #include "schedule.hpp"
 #include "pyramid_probe.hpp"
 #include <algorithm>
@@ -126,6 +127,26 @@ void checkSchedule(fg4::Plan& plan, const fg4::FallbackImages& fallback) {
     }
 }
 
+void checkOutputRanges() {
+    using ff4::Step;
+    for (uint32_t factor : {2u, 3u, 4u}) {
+        for (bool dual : {false, true}) {
+            for (uint32_t bank : {0u, 1u}) {
+                auto range = [&](Step step) { return fg4::outputRange(factor, dual, bank, step); };
+                for (const auto step : {Step::seed, Step::advance}) {
+                    const auto idle = range(step);
+                    require(!idle.first && !idle.count);
+                }
+                const auto full = range(Step::interpolate);
+                const auto mid = range(Step::midpoint);
+                require(full.count == factor - 1 && full.first == (dual && bank ? factor - 1 : 0));
+                require(mid.count == 1 && mid.first == full.first);
+            }
+        }
+    }
+    rejects([] { fg4::outputRange(4, true, 1, static_cast<Step>(99)); });
+}
+
 void checkDiscardAlias() {
     fg4::Plan p({512, 320}, 1.f, true, true);
     fg4::FallbackImages fallback;
@@ -169,6 +190,7 @@ void checkLicensedFile(const char* path) {
 } // namespace
 int main(int argc, char** argv) {
     checkContainer();
+    checkOutputRanges();
     checkDiscardAlias();
     if (argc == 2)
         checkLicensedFile(argv[1]);

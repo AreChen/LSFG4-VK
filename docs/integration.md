@@ -43,6 +43,13 @@ auto next = session.record(cmd2, 0, ff4::Step::interpolate);
 
 For each valid pair the final synthesis runs once per intermediate time. At 2× the time is 1/2. At 3× the times are 1/3 and 2/3. At 4× they are 1/4, 1/2 and 3/4. Flow scale changes the intermediate resolution. The output resolution stays fixed.
 
+If the host can present just one intermediate, request `ff4::Step::midpoint` for that pair.
+It runs the existing 2× synthesis at 1/2, advances history once and leaves the configured
+multiplier intact. Use the returned range. A dual-bank 4× session writes slot 0 or 3
+for this step, even though a full 4× pass puts its midpoint in slot 1 or 4.
+Other slots may contain stale results. A 3× host must explicitly time the single frame at 1/2
+if it uses this option. If no presentation slot is available, use `Step::advance`.
+
 Wait for all recorded work to finish before destroying a session, the device or the images. Recreate the session on a size, scale or multiplier change. A second set of three 1440p output images adds about 42 MiB at 4×. The session's allocatedBytes reports internal allocations only.
 
 The [sample](../examples/replay.cpp) deliberately uses a blocking queue wait and host staging for reproducibility. A real player should drive submission and display with fences or semaphores and an explicit presentation budget.

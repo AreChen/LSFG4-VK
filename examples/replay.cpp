@@ -54,6 +54,7 @@ struct Gpu {
     std::array<VkImage, 8> image{};
     VkExtent2D size{};
     VkDeviceSize stride{};
+    uint32_t outputsPerBank{};
     Gpu() = default;
     Gpu(const Gpu&) = delete;
     Gpu& operator=(const Gpu&) = delete;
@@ -188,6 +189,7 @@ struct Gpu {
     }
     ff4::Images prepare(ff4::Config config) {
         size = config.extent;
+        outputsPerBank = config.multiplier - 1;
         stride = VkDeviceSize(size.width) * size.height * 4;
         auto d = device.device;
         VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -231,7 +233,7 @@ struct Gpu {
         m.dstAccessMask = needed;
         vkCmdPipelineBarrier(cmd, from, to, 0, 1, &m, 0, nullptr, 0, nullptr);
     }
-    uint32_t compute(const ff4::Session& session, uint64_t frame) {
+    uint32_t compute(const ff4::Session& session, uint64_t frame, bool midpoint) {
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(cmd, &begin), "begin");
@@ -260,8 +262,11 @@ struct Gpu {
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
         if (timestamps)
             vkCmdResetQueryPool(cmd, timestamps, 0, 4);
-        const auto step = frame ? ff4::Step::interpolate : ff4::Step::seed;
+        const auto step = !frame ? ff4::Step::seed : midpoint ? ff4::Step::midpoint : ff4::Step::interpolate;
         auto range = session.record(cmd, b, step, b != 0, ff4::Timestamps{timestamps, 0});
+        const uint32_t expected = !frame ? 0 : midpoint ? 1 : outputsPerBank;
+        if (range.count != expected || range.first != b * outputsPerBank)
+            throw std::runtime_error("Unexpected output range at input " + std::to_string(frame));
         if (range.count) {
             barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
@@ -300,13 +305,14 @@ int main(int argc, char** argv) try {
     if (argc < 8) {
         std::cerr << "ff4-replay Lossless.dll input.rgba intermediate.rgba width height factor flow-percent"
                      " [--mixed-fp16 [--mixed-features]] [--paired-flow] [--guard]"
-                     " [--pyramid=auto|original|tiled] [--profile] [--gpu=N]\n";
+                     " [--pyramid=auto|original|tiled] [--profile] [--gpu=N] [--alternate-midpoint]\n";
         return 2;
     }
     ff4::Config config{{number(argv[4], 128, 4096), number(argv[5], 128, 4096)},
                        number(argv[7], 25, 100) / 100.f,
                        number(argv[6], 2, 4)};
     bool mixed = false, mixedFeatures = false, paired = false, guard = false, profile = false;
+    bool alternateMidpoint = false;
     std::optional<uint32_t> requestedGpu;
     auto pyramid = ff4::PyramidMode::automatic;
     for (int i = 8; i < argc; ++i) {
@@ -317,6 +323,8 @@ int main(int argc, char** argv) try {
             mixedFeatures = true;
         else if (arg == "--paired-flow")
             paired = true;
+        else if (arg == "--alternate-midpoint")
+            alternateMidpoint = true;
         else if (arg == "--profile")
             profile = true;
         else if (arg.starts_with("--gpu="))
@@ -368,7 +376,8 @@ int main(int argc, char** argv) try {
         if (!in.read(data, stride))
             throw std::runtime_error("Input truncated");
         auto start = std::chrono::steady_clock::now();
-        const auto n = gpu.compute(session, i);
+        // Full, midpoint, midpoint, full. A strict alternation would only test one bank.
+        const auto n = gpu.compute(session, i, alternateMidpoint && i % 4 >= 2);
         auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         if (n && !out.write(data + stride, n * stride))
             throw std::runtime_error("Write failed");

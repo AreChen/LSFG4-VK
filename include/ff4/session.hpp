@@ -37,7 +37,9 @@ struct Images {
     // One or two banks, each containing multiplier - 1 outputs in time order.
     std::vector<VkImage> outputs;
 };
-enum class Step { seed, advance, interpolate };
+// midpoint writes only t=1/2 into the first slot of the selected output bank.
+// interpolate always uses the configured multiplier, including after a midpoint.
+enum class Step { seed, advance, interpolate, midpoint };
 
 // Optional caller-owned VK_QUERY_TYPE_TIMESTAMP pool. Reset four consecutive
 // queries before recording. The queue family must support timestamp queries.

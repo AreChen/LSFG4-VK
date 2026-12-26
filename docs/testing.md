@@ -4,6 +4,16 @@
 
 The CTest target checks 90 schedules across five sizes, three flow fractions, three successive history banks and two scheduling modes. It verifies ordering of image reads and writes, stage boundaries, shared discard bindings, invalid parameters and rejection of unrelated files. These checks passed on Windows x64 and Debian under WSL2. The Android ARM64 build was cross-compiled. The Linux check did not measure GPU performance.
 
+## On-demand midpoint regression
+
+With a licensed model and a Vulkan device, run
+`python -B tests/midpoint.py build/ff4-replay /path/to/Lossless.dll --paired-flow --mixed-fp16`.
+Use `build/Release/ff4-replay.exe` with a Windows multi-configuration build.
+The replay option `--alternate-midpoint` cycles through full, midpoint, midpoint and full
+requests so each output bank is exercised in both modes. The test checks the returned ranges,
+compares all 36 switched images byte for byte and uses the second image from each full 4× pair
+as the midpoint reference. Original preprocessing is selected unless explicitly overridden.
+
 ## Model import regression
 
 CTest builds an in-memory PE fixture with the expected resource IDs and fake bytecode. It checks rejection of the unsupported payload, truncated sections, invalid offsets and oversized directory counts. No model is bundled. To test an owner-supplied file on the CPU:
